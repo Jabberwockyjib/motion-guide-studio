@@ -600,12 +600,12 @@ function switchWorkspace(next){
     else{syncFrame();resize()}
 }
 async function setupWorkspaces(){
-    for(const name of ['director','sequence']){
+    for(const name of ['director','sequence','edit_chat']){
         const css=document.createElement('link');
         css.rel='stylesheet';css.href=name+'.css';document.head.append(css);
     }
     const [{setupDirector},{setupSequence}]=await Promise.all([import('./director.mjs'),import('./sequence.mjs')]);
-    sequence=setupSequence({root:$('cutRoom'),project,request,post,notify,getEdits:()=>edits,showResult});
+    sequence=await setupSequence({root:$('cutRoom'),project,request,post,notify,getEdits:()=>edits,showResult});
     director=setupDirector({
         project,post,notify,seek,stop,
         context:()=>({id:shot.shot,frame,pose:focus(),poses,base,edit:edits[shot.shot]}),
@@ -632,7 +632,7 @@ async function init(){
             const {setupLayout}=await import('./layout.js');
             setupLayout(project.layout,layout=>post('layout',{layout}),notify);
         }
-        if(project.providers && project.sequence){
+        if(project.providers && project.multitrack){
             try{await setupWorkspaces()}
             catch(error){notify('Could not start the additional workspaces. '+error.message,true)}
         }else if(!legacy)notify('Reopen Camera Studio.command to use Co-Director and Sequence.',true);
@@ -641,6 +641,7 @@ async function init(){
         for(const el of [viewer,$('timeline'),$('map')])observer.observe(el);
         await select(project.shots[project.selected-1]);
         posters();
+        if(sequence&&location.hash==="#sequence")switchWorkspace("sequence");
     }catch(e){
         $('loading').textContent=e.message;$('title').textContent='Unable to open preview';
     }

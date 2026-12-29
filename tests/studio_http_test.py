@@ -15,6 +15,9 @@ import camera_studio as studio
 
 class StudioRoutes(unittest.TestCase):
     def setUp(self):
+        deny_cli = patch("studio_director.subprocess.run", side_effect=AssertionError("Unexpected CLI invocation"))
+        deny_cli.start()
+        self.addCleanup(deny_cli.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -67,6 +70,26 @@ class StudioRoutes(unittest.TestCase):
             runner.assert_called_once()
             self.project.save.assert_not_called()
             self.project.export.assert_not_called()
+
+    def test_an_edit_proposal_is_a_draft_until_saved(self):
+        cut = self.call("api/timeline")
+        video = cut["tracks"][0]
+        video["clips"] = [dict(shot=1, at=0, start=0, end=12)]
+        context = dict(tracks=cut["tracks"], master=1, frame=6, track=video["id"], index=0,
+                       provider="claude", history=[], prompt="Set the master to half.")
+        with patch("studio_edit.run_model", return_value=json.dumps(dict(
+                summary="Lowered master.", ops=[dict(op="master", gain=.5)]))) as runner:
+            self.call("api/edit", context, 403, Origin="https://example.org")
+            self.assertIn(context["prompt"], self.call("api/edit/brief", context)["prompt"])
+            runner.assert_not_called()
+            edit = self.call("api/edit", context)
+            runner.assert_called_once()
+        self.assertEqual(edit["master"], .5)
+        self.assertEqual(self.call("api/timeline")["master"], 1)
+        self.call("api/timeline/save", dict(edit, revision=""))
+        self.assertEqual(self.call("api/timeline")["master"], .5)
+        self.call("api/timeline/save", dict(edit, revision=""), 400)
+        self.call("api/sequence/save", dict(clips=[], revision=""), 400)
 
     def test_sequence_revision_and_private_media(self):
         data = dict(clips=[dict(shot=1, start=2, end=8)], revision="")

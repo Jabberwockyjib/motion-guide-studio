@@ -52,7 +52,7 @@ def run_model(provider, prompt):
         command = [binary, "--print", "--safe-mode", "--restricted", "--strict-mcp-config",
                    "--tools", "", "--permission-mode", "dontAsk", "--disable-slash-commands",
                    "--no-session-persistence", "--no-chrome", "--output-format", "text",
-                   "--system-prompt", "Return only the requested camera JSON. Do not use tools."]
+                   "--system-prompt", "Return only the requested JSON. Do not use tools."]
     else:
         keep.extend(["CODEX_HOME", "OPENAI_API_KEY"])
         command = [binary, "--no-daemon", "-a", "never", "exec", "--ignore-user-config",
@@ -71,7 +71,7 @@ def run_model(provider, prompt):
             result = subprocess.run(command, cwd=cwd, env=env, input=prompt, encoding="utf-8",
                                     errors="replace", capture_output=True, timeout=120)
         except subprocess.TimeoutExpired:
-            raise ValueError(f"{provider} timed out after two minutes. Try a shorter move.") from None
+            raise ValueError(f"{provider} timed out after two minutes. Try a shorter request.") from None
         except OSError:
             raise ValueError(f"Could not launch {provider}. Check the CLI installation.") from None
     # CLI diagnostics may contain private paths, prompts or authentication details.

@@ -1,0 +1,35 @@
+/* The conversation scrolls inside its own dock. */
+.edit-chat{
+    --lilac:#cebbfa;flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;
+    padding:12px;display:flex;flex-direction:column;gap:10px;font-size:12px;line-height:1.45;
+    background:linear-gradient(170deg,#242333,transparent 120px)
+}
+.edit-chat>*{flex:none}
+.edit-chat .ec-row{display:flex;align-items:center;gap:6px}
+.edit-chat select{flex:1;width:0;height:29px;font-size:12px;background:#262733}
+.edit-chat textarea{
+    width:100%;resize:vertical;display:block;min-height:44px;padding:8px;background:#101317;
+    font:inherit;color:var(--ink);border:1px solid #3c404f;border-radius:6px
+}
+.edit-chat textarea::placeholder{color:var(--dim)}
+.edit-chat :focus-visible{outline-color:var(--lilac)}
+.edit-chat p,.edit-chat li{overflow-wrap:anywhere;white-space:pre-wrap}
+#editThread,#editChanges{max-height:160px;overflow:auto;scrollbar-width:thin;scrollbar-color:#4d5064 transparent}
+#editThread p{margin:4px 6px 4px 0}
+#editThread p:nth-of-type(odd){background:#393150;color:#efe6ff;margin-left:14px;padding:6px 9px;border-radius:8px 8px 2px 8px}
+#editThread p:nth-of-type(even){padding:4px 2px}
+#editThread small{display:block;color:var(--lilac);margin:0 0 10px 2px}
+#editIdeas{margin-top:7px;flex-wrap:wrap}
+#cutRoom #editIdeas button,#cutRoom #editCopy{font-size:11px;height:24px;color:#dfd5fa;background:#343047}
+#cutRoom #editIdeas button:hover,#cutRoom #editCopy:hover{background:#47415e}
+#cutRoom .edit-chat .ec-action{background:var(--lilac);color:#211731;font-weight:600;height:31px}
+#cutRoom .edit-chat .ec-action:enabled:hover{background:#e0d2fb}
+#editInfo{font-size:11px;color:#adb4c3}
+#editClear,#editBack{color:var(--lilac);padding:0 4px}
+#editReview h3{color:var(--lilac);font-size:12px;margin-bottom:6px}
+#editChanges{margin:10px 0;padding:0 0 0 16px;font:11px/1.5 var(--mono);color:#c2cada}
+#editChanges li+li{margin-top:6px}
+#editApply,#editCopy{flex:1}
+#editError{color:#ffc395}
+#editBrief,#editReply{font:11px/1.4 var(--mono)}
+#editHandoff .ec-row{margin:5px 0}

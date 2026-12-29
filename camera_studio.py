@@ -22,6 +22,7 @@ UI = guide.root / "camera"
 BRIDGE = UI / "bridge.cpp"
 LOCAL = guide.root / "camera-studio.local.json"
 PANELS = {"rail", "picture", "transport", "pathPanel", "inspector"}
+CUT_PANELS = {"seqBin", "seqMonitor", "seqInspector", "seqAssistant", "seqTimeline"}
 DEFAULT = "coast" if (guide.films / "coast/film.cpp").exists() else "starter"
 
 
@@ -30,7 +31,8 @@ def settings():
 ASSETS = {"": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
           **{name: (name, "text/javascript") for name in
              ["preview.js", "studio.js", "path.mjs", "map.js", "layout.js",
-              "director.mjs", "sequence.mjs"]},
+              "director.mjs", "sequence.mjs", "tracks.mjs", "program.mjs", "edit_chat.mjs"]},
+          "edit_chat.css": ("edit_chat.css", "text/css"),
           "director.css": ("director.css", "text/css"), "sequence.css": ("sequence.css", "text/css")}
 
 
@@ -137,17 +139,17 @@ def atomic_write(path, raw):
         pending.replace(path)
 
 
-def validate_layout(layout):
+def validate_layout(layout, panels=PANELS):
     """A reset or a binary split tree containing each studio panel once."""
     if layout is None:
         return
-    remaining = PANELS.copy()
+    remaining = panels.copy()
 
     def visit(node, depth):
         if isinstance(node, str) and node in remaining:
             remaining.remove(node)
             return
-        if (depth >= len(PANELS) - 1 or not isinstance(node, dict)
+        if (depth >= len(panels) - 1 or not isinstance(node, dict)
                 or set(node) != {"axis", "ratio", "a", "b"} or node["axis"] not in ("x", "y")
                 or type(node["ratio"]) not in (int, float) or not 0 < node["ratio"] < 1):
             raise ValueError("Invalid panel or split in the studio layout.")
@@ -239,19 +241,21 @@ class Project:
             atomic_write(self.plan, raw)
         return {"revision": hashlib.sha256(raw).hexdigest()}
 
-    def layout(self):
+    def layout(self, sequence=False):
+        path = self.layout_path.with_name("sequence-layout.json") if sequence else self.layout_path
         try:
-            layout = json.loads(self.layout_path.read_bytes())
-            validate_layout(layout)
+            layout = json.loads(path.read_bytes())
+            validate_layout(layout, CUT_PANELS if sequence else PANELS)
             return layout
         except (OSError, ValueError, RecursionError):
             return None
 
-    def save_layout(self, layout):
-        validate_layout(layout)
+    def save_layout(self, layout, sequence=False):
+        path = self.layout_path.with_name("sequence-layout.json") if sequence else self.layout_path
+        validate_layout(layout, CUT_PANELS if sequence else PANELS)
         with self.lock:
             self.layout_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write(self.layout_path, json_bytes(layout))
+            atomic_write(path, json_bytes(layout))
         return {"ok": True}
 
     def export(self, edits, shot=None, destination=None):
@@ -289,9 +293,11 @@ class Project:
 
 def handler_for(project, start):
     from studio_director import Director
+    from studio_edit import EditDirector
     from studio_sequence import MAX_UPLOAD, Sequence
 
     director, sequence = Director(project), Sequence(project)
+    editor = EditDirector(project, sequence)
     # A second tab must not start another provider request or a competing GPU export.
     directing, rendering = threading.Lock(), threading.Lock()
 
@@ -330,7 +336,8 @@ def handler_for(project, start):
             if first > last:
                 return self.send(b"", code=416, extra={"Content-Range": f"bytes */{n}"})
             self.send_response(206 if m else 200)
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", "audio/wav" if path.suffix == ".wav" else "video/mp4")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Accept-Ranges", "bytes")
             if m:
                 self.send_header("Content-Range", f"bytes {first}-{last}/{n}")
@@ -363,7 +370,8 @@ def handler_for(project, start):
                     return self.send(json_bytes(dict(film=project.name, fps=project.meta["fps"],
                         shots=list(project.shots.values()), selected=start, edits=edits, revision=revision,
                         title=project.preferences.get("title", project.name),
-                        providers=director.providers(), sequence=True,
+                        providers=director.providers(), sequence=True, multitrack=True,
+                        sequenceLayout=project.layout(sequence=True),
                         cuts=project.preferences.get("cuts", {}), layout=project.layout(),
                         plan=str(project.plan.relative_to(guide.root)))))
                 m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
@@ -375,6 +383,10 @@ def handler_for(project, start):
                         return self.send(image, "image/jpeg", 200 if image else 204)
                     project.check_frame(int(m[2]))
                     return self.send(project.run("--mesh", m[2]), "application/octet-stream")
+                if url == "api/timeline":
+                    return self.send(json_bytes(sequence.read_timeline()))
+                if re.fullmatch(r"audio/[0-9a-f]{32}", url):
+                    return self.movie(sequence.audio_path(url[6:]))
                 if url == "api/sequence":
                     return self.send(json_bytes(sequence.read()))
                 if re.fullmatch(r"media/[0-9a-f]{32}", url):
@@ -389,7 +401,7 @@ def handler_for(project, start):
                 if url == "api/sequence/import":
                     self.close_connection = True
                     if self.headers.get_content_type() != "application/octet-stream" or not 0 < n <= MAX_UPLOAD:
-                        return self.send(json_bytes({"error": "Choose a nonempty video up to 512 MiB."}), code=400)
+                        return self.send(json_bytes({"error": "Choose a nonempty media file up to 512 MiB."}), code=400)
                     name = unquote(self.headers.get("X-Filename", ""))
                     return self.send(json_bytes(sequence.upload(self.rfile, n, name)))
                 if self.headers.get_content_type() != "application/json" or not 0 < n <= 4_000_000:
@@ -398,15 +410,23 @@ def handler_for(project, start):
                 data = json.loads(self.rfile.read(n))
                 if not isinstance(data, dict):
                     raise ValueError("Expected a JSON object.")
+                if url == "api/timeline/save":
+                    return self.send(json_bytes(sequence.save_timeline(data["tracks"], data["master"], data["revision"])))
+                if url == "api/timeline/layout":
+                    return self.send(json_bytes(project.save_layout(data["layout"], sequence=True)))
+                if url == "api/edit/brief":
+                    return self.send(json_bytes(editor.brief(data)))
+                if url == "api/edit/import":
+                    return self.send(json_bytes(editor.import_reply(data)))
                 if url == "api/director/brief":
                     return self.send(json_bytes(director.brief(data)))
                 if url == "api/director/import":
                     return self.send(json_bytes(director.import_reply(data)))
-                if url == "api/director":
+                if url in ("api/director", "api/edit"):
                     if not directing.acquire(blocking=False):
-                        raise ValueError("A camera request is already in progress. Please wait for it to finish.")
+                        raise ValueError("A Co-Director request is already in progress. Please wait for it to finish.")
                     try:
-                        reply = director.suggest(data)
+                        reply = (editor if url == "api/edit" else director).suggest(data)
                     finally:
                         directing.release()
                     return self.send(json_bytes(reply))
@@ -416,11 +436,13 @@ def handler_for(project, start):
                     return self.send(json_bytes(project.save(data["edits"], data["revision"])))
                 if url == "api/layout":
                     return self.send(json_bytes(project.save_layout(data["layout"])))
-                if url in ("api/render", "api/sequence/render"):
+                if url in ("api/render", "api/sequence/render", "api/timeline/render"):
                     if not rendering.acquire(blocking=False):
                         raise ValueError("A render is already in progress. Wait for it to finish before exporting.")
                     try:
-                        if url == "api/sequence/render":
+                        if url == "api/timeline/render":
+                            path = sequence.export_timeline(data["tracks"], data["master"], data["edits"])
+                        elif url == "api/sequence/render":
                             path = sequence.export(data["clips"], data["edits"])
                         else:
                             shot = data["shot"]

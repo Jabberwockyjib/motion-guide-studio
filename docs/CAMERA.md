@@ -2,7 +2,7 @@
 
 Camera Studio is an optional Mac editor for C++ Motion Guide. You can start with a camera move from a prompt, edit it by hand and render a new take. The original scene and the usual command line still work on their own.
 
-See [Co-Director and Sequence](EDITING.md) for AI camera proposals, video imports and timeline editing.
+See [Co-Director and Sequence](EDITING.md) for AI camera proposals, editing chat, video layers, transitions and stereo mixing.
 
 ## Start
 

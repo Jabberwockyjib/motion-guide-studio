@@ -1,7 +1,9 @@
 // A split is horizontal (x) or vertical (y). Only proportions and panel IDs
 // are saved. Content stays mounted so moving a pane keeps its live canvas.
-const names={rail:'Shots', picture:'Preview', transport:'Timeline', pathPanel:'Camera path', inspector:'Camera'};
+const cameraNames={rail:'Shots', picture:'Preview', transport:'Timeline', pathPanel:'Camera path', inspector:'Camera'};
 const limits={rail:[164,120],picture:[290,180],transport:[292,94],pathPanel:[286,154],inspector:[246,186]};
+const cutNames={seqBin:'Sources',seqMonitor:'Program',seqInspector:'Inspector',seqAssistant:'Edit Co-Director',seqTimeline:'Edit timeline'};
+Object.assign(limits,{seqBin:[178,135],seqMonitor:[290,205],seqInspector:[214,150],seqAssistant:[238,210],seqTimeline:[358,168]});
 const gap=6;
 const split=(axis,ratio,a,b)=>({axis,ratio,a,b});
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -16,6 +18,18 @@ export function defaultLayout(w,h,beside=false){
     return split('x',left/(w-gap),'rail',split('x',1-right/(w-left-2*gap),center,'inspector'));
 }
 
+export function sequenceLayout(w,h,stack=false){
+    // The stack preset trades space in the bin for a wider program monitor.
+    const bin=clamp(w*.16,202,300),info=clamp(w*.16,228,300),chat=clamp(w*.20,264,360);
+    const upper=h-gap-clamp(h*.382,246,460);
+    const row=(left,width,right)=>split('x',clamp(width,.1,.9),left,right);
+    const rest=w-bin-gap*2;
+    const picture=stack||w<1170?'seqMonitor':row('seqMonitor',1-info/(rest-chat-gap),'seqInspector');
+    const left=stack||w<1170?split('y',.43,'seqBin','seqInspector'):'seqBin';
+    return split('y',clamp(upper/(h-gap),.12,.9),row(left,bin/(w-gap),
+        row(picture,1-chat/rest,'seqAssistant')),'seqTimeline');
+}
+
 export function movePanel(tree,from,to,edge){
     if(from===to)return tree;
     function visit(node){
@@ -24,7 +38,7 @@ export function movePanel(tree,from,to,edge){
             if(node===from)return null;
             if(node!==to)return node;
             const axis=edge==='left'||edge==='right'?'x':'y';
-            const fraction=from==='transport' && axis==='y' ? .22 : from==='picture' ? .6 : .42;
+            const fraction=from==='transport' && axis==='y' ? .22 : ['picture','seqMonitor'].includes(from) ? .6 : .42;
             return edge==='left'||edge==='top'
                 ? split(axis,fraction,from,to) : split(axis,1-fraction,to,from);
         }
@@ -71,15 +85,18 @@ export function arrange(tree,w,h){
 function position(el,{x,y,w,h}){
     Object.assign(el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
 }
-const describe=node=>typeof node==='string'?names[node]:describe(node.a)+', '+describe(node.b);
 
-export function setupLayout(saved,save,notify){
+
+export function setupLayout(saved,save,notify,sequence=false){
+    const names=sequence?cutNames:cameraNames;
+    const describe=node=>typeof node==='string'?names[node]:describe(node.a)+', '+describe(node.b);
     const $=id=>document.getElementById(id);
-    const main=document.querySelector('main'),ids=Object.keys(names);
-    const preset=beside=>defaultLayout(main.clientWidth,main.clientHeight,beside);
+    const main=sequence?$('cutRoom'):document.querySelector('main'),ids=Object.keys(names);
+    const tool=id=>$(sequence?'seq'+id[0].toUpperCase()+id.slice(1):id);
+    const preset=beside=>(sequence?sequenceLayout:defaultLayout)(main.clientWidth,main.clientHeight,beside);
     const layout=tree=>arrange(tree,main.clientWidth,main.clientHeight);
     const overlay=document.createElement('div');
-    overlay.id='dropPreview';overlay.hidden=true;main.append(overlay);
+    overlay.className='dropPreview';overlay.hidden=true;main.append(overlay);
     let custom=saved,tree,state,drag,selected,suppressClick,queue=Promise.resolve();
     const bars=[];
     function persist(value){
@@ -88,15 +105,16 @@ export function setupLayout(saved,save,notify){
         queue=queue.then(()=>save(snapshot)).catch(()=>notify('Could not save layout. Check the local server.',true));
     }
     function refresh(){
-        const desktop=main.clientWidth>=900&&!document.body.classList.contains('wide');
+        const desktop=main.clientWidth>=(sequence?772:900)&&!document.body.classList.contains('wide');
+        if((!desktop||!main.clientHeight)&&drag){finish(false);return}
         if(!drag)tree=custom||preset(false);
         state=desktop && layout(tree);
         if(desktop && !state && custom && !drag){
             tree=preset(false);
             state=layout(tree);
         }
-        $('arrange').hidden=!state;
-        $('sideBySide').disabled=!layout(preset(true));
+        tool('arrange').hidden=!state;
+        tool('sideBySide').disabled=!layout(preset(true));
         main.classList.toggle('docked',!!state);
         if(!state){
             menu(false);
@@ -104,7 +122,7 @@ export function setupLayout(saved,save,notify){
             pick(null);
             return;
         }
-        if(document.body.classList.contains('railOpen'))document.body.classList.remove('railOpen');
+        if(!sequence&&document.body.classList.contains('railOpen'))document.body.classList.remove('railOpen');
         for(const id of ids)position($(id),state.panels[id]);
         state.dividers.forEach(({node,rect,min,max,size},i)=>{
             const bar=bars[i],vertical=node.axis==='x';
@@ -200,7 +218,7 @@ export function setupLayout(saved,save,notify){
         header.prepend(grip);
         header.onpointerdown=e=>{
             suppressClick=false;
-            if(!e.target.closest('button,select,input,a'))start(e,header,{id});
+            if(!e.target.closest('button,select,input,a,label'))start(e,header,{id});
             else if(grip.contains(e.target))start(e,grip,{id});
         };
         grip.onclick=e=>{
@@ -223,6 +241,7 @@ export function setupLayout(saved,save,notify){
             const keys=node.axis==='x'?['ArrowLeft','ArrowRight']:['ArrowUp','ArrowDown'];
             if(!keys.includes(e.key))return;
             e.preventDefault();
+            e.stopPropagation();
             const step=e.shiftKey?40:10;
             node.ratio=clamp(size+(e.key===keys[0]?-step:step),min,max)/available;
             commit(tree);
@@ -235,20 +254,21 @@ export function setupLayout(saved,save,notify){
     main.addEventListener('lostpointercapture',e=>{if(drag?.pointer===e.pointerId)finish(false)});
     window.addEventListener('blur',()=>finish(false));
     function menu(open){
-        $('layoutOptions').hidden=!open;
-        $('layoutButton').setAttribute('aria-expanded',open);
+        tool('layoutOptions').hidden=!open;
+        tool('layoutButton').setAttribute('aria-expanded',open);
     }
-    $('layoutButton').onclick=()=>menu($('layoutOptions').hidden);
-    $('sideBySide').onclick=()=>commit(preset(true));
-    $('resetLayout').onclick=()=>commit(null);
+    tool('layoutButton').onclick=()=>menu(tool('layoutOptions').hidden);
+    tool('sideBySide').onclick=()=>commit(preset(true));
+    tool('resetLayout').onclick=()=>commit(null);
     document.addEventListener('click',e=>{
-        if(!$('layoutButton').contains(e.target))menu(false);
+        if(!tool('layoutButton').contains(e.target))menu(false);
         if(selected&&!e.target.closest('.grip'))pick(null);
     });
     document.addEventListener('keydown',e=>{
-        if(e.key==='Escape' && (selected||drag||!$('layoutOptions').hidden)){
+        if(main.hidden)return;
+        if(e.key==='Escape' && (selected||drag||!tool('layoutOptions').hidden)){
             finish(false);pick(null);menu(false);e.preventDefault();
-        }else if(drag || (e.key===' '&&e.target.closest('.grip,#arrange')))e.stopPropagation();
+        }else if(drag || (e.key===' '&&e.target.closest('.grip,#arrange,#seqArrange')))e.stopPropagation();
     });
     // Switching to stacked panels changes the height of main itself. Apply
     // that change outside the observer delivery that detected the new width.

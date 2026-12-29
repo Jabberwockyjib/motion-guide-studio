@@ -128,6 +128,23 @@ class CameraStudioTest(unittest.TestCase):
         self.assertIsNone(p.layout())
         self.assertEqual(p.read()[0], {})
 
+    def test_sequence_layout_never_overwrites_camera_layout(self):
+        p = self.project
+        p.save_layout(LAYOUT)
+        layout = "seqTimeline"
+        for name in ["seqInspector", "seqBin", "seqAssistant", "seqMonitor"]:
+            layout = dict(axis="x", ratio=.33, a=name, b=layout)
+        self.assertIsNone(p.layout(sequence=True))
+        p.save_layout(layout, sequence=True)
+        self.assertEqual(p.layout(sequence=True), layout)
+        with self.assertRaises(ValueError):
+            p.save_layout(LAYOUT, sequence=True)
+        with self.assertRaises(ValueError):
+            p.save_layout(layout)
+        p.save_layout(None, sequence=True)
+        self.assertIsNone(p.layout(sequence=True))
+        self.assertEqual(p.layout(), LAYOUT)
+
     def test_layout_validation_and_corruption(self):
         p = self.project
         p.save_layout(LAYOUT)

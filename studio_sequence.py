@@ -1,4 +1,4 @@
-"""Local, frame-accurate editing of film shots and normalized video imports."""
+"""Local, frame-accurate editing of film shots and normalized media imports."""
 import copy
 from datetime import datetime
 import hashlib
@@ -10,12 +10,15 @@ import tempfile
 import uuid
 
 import guide
+from studio_mix import FFMPEG, RATE, active_tracks, compose, finish, mix, prepare_audio
 
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_SECONDS = 600
 MAX_CLIPS = 500
-EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
-FFMPEG = ["ffmpeg", "-nostdin", "-v", "error", "-xerror"]
+MAX_TRACKS = 32
+DEMUXERS = {".mp4": "mov", ".m4v": "mov", ".mov": "mov", ".m4a": "mov",
+            ".webm": "matroska", ".wav": "wav", ".mp3": "mp3", ".aac": "aac",
+            ".flac": "flac", ".ogg": "ogg", ".aiff": "aiff", ".aif": "aiff"}
 
 
 def encoder(fps):
@@ -25,11 +28,17 @@ def encoder(fps):
             "-movie_timescale", str(fps * 1000), "-movflags", "+faststart"]
 
 
-def inspect_movie(path, fps, frames=None):
-    fields = "codec_name,width,height,r_frame_rate,nb_read_frames,duration,color_space"
+def inspect_movie(path, fps, frames=None, audio=False):
+    fields = "codec_name,width,height,r_frame_rate,nb_read_frames,duration,color_space,sample_rate,channels"
     streams = json.loads(sp.check_output([
         "ffprobe", "-v", "error", "-count_frames", "-of", "json",
         "-show_entries", "stream=" + fields, path], timeout=600))["streams"]
+    if audio:
+        if (len(streams) != 2 or streams[1]["codec_name"] != "aac" or streams[1]["channels"] != 2
+                or int(streams[1]["sample_rate"]) != RATE
+                or abs(float(streams[1]["duration"]) - frames / fps) > 1024 / RATE):
+            raise ValueError("Encoded sound does not match the timeline.")
+        streams.pop()
     if len(streams) == 1:
         v = streams[0]
         count = int(v.get("nb_read_frames", 0))
@@ -41,28 +50,57 @@ def inspect_movie(path, fps, frames=None):
     raise ValueError("Encoded video does not match the timeline.")
 
 
-def assemble(clips, sources, fps, output):
-    # Feed exact frame ranges into one encoder. This avoids keyframe rounding,
-    # concat timestamp drift, and opening hundreds of video decoders at once.
-    command = [*FFMPEG, "-f", "rawvideo", "-framerate", str(fps), "-pixel_format", "yuv420p",
-               "-video_size", "1920x1080", "-color_primaries", "bt709", "-colorspace", "bt709",
-               "-color_trc", "bt709", "-color_range", "tv", "-i", "pipe:0", *encoder(fps), output]
-    with sp.Popen(command, stdin=sp.PIPE) as writer:
-        try:
-            for clip in clips:
-                source = sources[clip.get("shot", clip.get("media"))]
-                second, skip = divmod(clip["start"], fps)
-                count = clip["end"] - clip["start"]
-                sp.run([*FFMPEG, "-protocol_whitelist", "file", "-ss", str(second), "-f", "mov",
-                        "-i", source, "-map", "0:v:0", "-vf", f"trim=start_frame={skip},setpts=PTS-STARTPTS",
-                        "-frames:v", str(count), "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"],
-                       stdout=writer.stdin, check=True, timeout=600)
-            writer.stdin.close()
-            if writer.wait(timeout=120):
-                raise RuntimeError("Could not encode the sequence.")
-        finally:
-            if writer.poll() is None:
-                writer.kill()
+def migrate(clips):
+    """Represent a v1 contiguous cut without changing its file or media."""
+    tracks = [dict(id=kind[0] + "1", kind=kind, name=kind.title() + " 1", clips=[],
+                   gain=1, pan=0, mute=False, solo=False, locked=False)
+              for kind in ("video", "audio")]
+    at = 0
+    for clip in clips:
+        tracks[0]["clips"].append(dict(clip, at=at))
+        at += clip["end"] - clip["start"]
+    return tracks
+
+
+def scalar(value, low=0, high=2):
+    return type(value) in (int, float) and low <= value <= high
+
+
+def normalize(source, folder, demuxer, filename, media_id, fps):
+    # Force the container demuxer. No playlists, network requests, external MOV
+    # data references, or user-controlled path arguments.
+    inputs = ["-protocol_whitelist", "file", "-f", demuxer]
+    if demuxer == "mov":
+        inputs.extend(["-enable_drefs", "0", "-use_absolute_path", "0"])
+    inputs.extend(["-i", source])
+    streams = json.loads(sp.check_output([
+        "ffprobe", "-v", "error", *inputs, "-of", "json", "-show_entries",
+        "stream=codec_type,start_time,duration:stream_disposition=attached_pic"],
+        stderr=sp.DEVNULL, timeout=120))["streams"]
+    video = next((s for s in streams if s["codec_type"] == "video"
+                  and not s.get("disposition", {}).get("attached_pic")), None)
+    audio = next((s for s in streams if s["codec_type"] == "audio"), None)
+    if not (video or audio):
+        raise ValueError("Choose a file containing video or audio.")
+    limit = fps * MAX_SECONDS
+    count = None
+    item = dict(id=media_id, name=filename, kind="video" if video else "audio", audio=bool(audio))
+    if video:
+        movie = folder / "movie.mp4"
+        filters = (f"setpts=PTS-STARTPTS,fps={fps}:eof_action=pass,"
+                   "scale='max(2,2*trunc(min(1920,1080*dar)/2))':'max(2,2*trunc(min(1080,1920/dar)/2))'"
+                   ":out_color_matrix=bt709,setsar=1,pad=1920:1080:(ow-iw)/2:(oh-ih)/2")
+        sp.run([*FFMPEG, *inputs, "-map", "0:V:0", "-vf", filters, "-frames:v", str(limit + 1),
+                *encoder(fps), movie], stderr=sp.DEVNULL, check=True, timeout=900)
+        count = int(inspect_movie(movie, fps)["nb_read_frames"])
+        if count > limit:
+            raise ValueError("Choose a video no longer than 10 minutes.")
+    if audio:
+        offset = (float(audio.get("start_time", 0)) - float(video.get("start_time", 0))
+                  if video else 0)
+        duration = float(audio.get("duration", 0)) if demuxer == "mov" else None
+        count, item["peaks"] = prepare_audio(inputs, folder, fps, limit, count, offset, duration)
+    return dict(item, frames=count)
 
 
 class Sequence:
@@ -72,13 +110,19 @@ class Sequence:
         self.plan = project.plan.with_name("timeline.json")
         self.folder = guide.cache / "studio-sequences" / project.name / str(self.fps)
 
-    def media_path(self, media_id):
+    def _asset(self, media_id, suffix):
         if not isinstance(media_id, str) or not re.fullmatch("[0-9a-f]{32}", media_id):
             raise ValueError("Invalid media ID.")
-        path = self.folder / (media_id + ".mp4")
+        path = self.folder / (media_id + suffix)
         if path.is_symlink() or not path.is_file():
-            raise ValueError("An imported video is missing.")
+            raise ValueError("Imported media is missing.")
         return path
+
+    def media_path(self, media_id):
+        return self._asset(media_id, ".mp4")
+
+    def audio_path(self, media_id):
+        return self._asset(media_id, ".wav")
 
     def media(self):
         items = {}
@@ -86,103 +130,195 @@ class Sequence:
             try:
                 if path.is_symlink():
                     continue
-                self.media_path(path.stem)
                 item = json.loads(path.read_bytes())
-                if (isinstance(item, dict) and item.get("id") == path.stem
-                        and isinstance(item.get("name"), str) and type(item.get("frames")) == int
-                        and 0 < item["frames"] <= self.fps * MAX_SECONDS):
-                    items[path.stem] = {k: item[k] for k in ("id", "name", "frames")}
+                if (not isinstance(item, dict) or item.get("id") != path.stem
+                        or not isinstance(item.get("name"), str) or type(item.get("frames")) != int
+                        or not 0 < item["frames"] <= self.fps * MAX_SECONDS):
+                    continue
+                # Existing silent imports have no kind or audio field.
+                kind, audio = item.get("kind", "video"), item.get("audio", False)
+                if kind not in ("video", "audio") or type(audio) != bool or (kind == "audio" and not audio):
+                    continue
+                entry = dict(id=path.stem, name=item["name"], frames=item["frames"], kind=kind, audio=audio)
+                if kind == "video":
+                    self.media_path(path.stem)
+                if audio:
+                    self.audio_path(path.stem)
+                    peaks = item.get("peaks")
+                    if isinstance(peaks, list) and len(peaks) <= 512 and all(scalar(p, 0, 1) for p in peaks):
+                        entry["peaks"] = peaks
+                items[path.stem] = entry
             except (ValueError, OSError, RecursionError):
                 continue
         return items
 
     def upload(self, stream, size, filename):
         if type(size) != int or not 0 < size <= MAX_UPLOAD:
-            raise ValueError("Choose a video up to 512 MiB.")
+            raise ValueError("Choose media up to 512 MiB.")
         # macOS uses a narrow non-breaking space before AM/PM in recording names.
         if (not isinstance(filename, str) or not 0 < len(filename) <= 255
                 or not filename.replace("\u202f", " ").replace("\xa0", " ").isprintable()
-                or "/" in filename or "\\" in filename or Path(filename).suffix.lower() not in EXTENSIONS):
-            raise ValueError("Choose a local MP4, MOV, M4V or WebM file.")
+                or "/" in filename or "\\" in filename or Path(filename).suffix.lower() not in DEMUXERS):
+            raise ValueError("Choose supported local video or audio.")
         self.folder.mkdir(parents=True, exist_ok=True)
         media_id = uuid.uuid4().hex
-        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
-            source, movie = Path(tmp) / "upload", Path(tmp) / "movie.mp4"
+        with tempfile.TemporaryDirectory(dir=self.folder) as temp:
+            tmp = Path(temp)
+            source = tmp / "upload"
             with source.open("wb") as dst:
                 while size:
                     chunk = stream.read(min(size, 1024 * 1024))
                     if not chunk:
-                        raise ValueError("Incomplete video upload.")
+                        raise ValueError("Incomplete media upload.")
                     dst.write(chunk)
                     size -= len(chunk)
-            # Force the container demuxer. No playlists, network requests,
-            # external MOV data references, or user-controlled path arguments.
-            demux = (["-f", "matroska"] if filename.lower().endswith(".webm") else
-                     ["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"])
-            limit = self.fps * MAX_SECONDS
-            filters = (f"setpts=PTS-STARTPTS,fps={self.fps}:eof_action=pass,"
-                       "scale='max(2,2*trunc(min(1920,1080*dar)/2))':'max(2,2*trunc(min(1080,1920/dar)/2))'"
-                       ":out_color_matrix=bt709,setsar=1,pad=1920:1080:(ow-iw)/2:(oh-ih)/2")
             try:
-                sp.run([*FFMPEG, "-protocol_whitelist", "file", *demux, "-i", source, "-map", "0:V:0",
-                        "-vf", filters, "-frames:v", str(limit + 1), *encoder(self.fps), movie],
-                       stderr=sp.DEVNULL, check=True, timeout=900)
-                count = int(inspect_movie(movie, self.fps)["nb_read_frames"])
-            except (sp.SubprocessError, KeyError, ValueError) as error:
-                raise ValueError("Could not decode this video. Check the format and duration.") from error
-            if count > limit:
-                raise ValueError("Choose a video no longer than 10 minutes.")
-            item = dict(id=media_id, name=filename, frames=count)
-            record = Path(tmp) / "media.json"
+                item = normalize(source, tmp, DEMUXERS[Path(filename).suffix.lower()], filename, media_id, self.fps)
+            except (sp.SubprocessError, KeyError, json.JSONDecodeError) as error:
+                raise ValueError("Could not decode this file. Check the format and duration.") from error
+            record = tmp / "media.json"
             record.write_text(json.dumps(item), encoding="utf-8")
-            movie.replace(self.folder / (media_id + ".mp4"))
+            if item["kind"] == "video":
+                (tmp / "movie.mp4").replace(self.folder / (media_id + ".mp4"))
+            if item["audio"]:
+                (tmp / "audio.wav").replace(self.folder / (media_id + ".wav"))
             record.replace(self.folder / (media_id + ".json"))
         return item
+
+    def _source(self, clip, kind, media):
+        if ("shot" in clip) == ("media" in clip):
+            raise ValueError("Choose one source per clip.")
+        if "shot" in clip:
+            if kind != "video" or type(clip["shot"]) != int or str(clip["shot"]) not in self.project.shots:
+                raise ValueError("Choose an existing shot on a video track.")
+            source = self.project.shots[str(clip["shot"])]
+        else:
+            if not isinstance(clip["media"], str) or clip["media"] not in media:
+                raise ValueError("Imported media is missing.")
+            source = media[clip["media"]]
+            if ((kind == "audio" and not source.get("audio")) or
+                    (kind == "video" and source.get("kind", "video") != kind)):
+                raise ValueError("Source does not match the track type.")
+        if (type(clip.get("start")) != int or type(clip.get("end")) != int
+                or not 0 <= clip["start"] < clip["end"] <= source["frames"]):
+            raise ValueError("Clip range outside the source.")
 
     def validate(self, clips, media):
         if not isinstance(clips, list) or len(clips) > MAX_CLIPS:
             raise ValueError("A timeline can contain up to 500 clips.")
         for clip in clips:
-            if not isinstance(clip, dict) or set(clip) not in ({"shot", "start", "end"}, {"media", "start", "end"}):
+            if not isinstance(clip, dict) or not clip.keys() <= {"shot", "media", "start", "end"}:
                 raise ValueError("Choose one source per clip.")
-            if "shot" in clip:
-                if type(clip["shot"]) != int or str(clip["shot"]) not in self.project.shots:
-                    raise ValueError("Unknown shot.")
-                source = self.project.shots[str(clip["shot"])]
-            else:
-                if not isinstance(clip["media"], str) or clip["media"] not in media:
-                    raise ValueError("An imported video is missing.")
-                source = media[clip["media"]]
-            if (type(clip["start"]) != int or type(clip["end"]) != int
-                    or not 0 <= clip["start"] < clip["end"] <= source["frames"]):
-                raise ValueError("Clip range outside the source.")
+            self._source(clip, "video", media)
+
+    def validate_timeline(self, tracks, master, media):
+        if not isinstance(tracks, list) or not 1 <= len(tracks) <= MAX_TRACKS:
+            raise ValueError("Use between 1 and 32 tracks.")
+        if not scalar(master):
+            raise ValueError("Master gain must be between 0 and 2.")
+        identifiers = set()
+        total, audio_seen = 0, False
+        for track in tracks:
+            if not isinstance(track, dict) or track.keys() != {
+                    "id", "name", "kind", "clips", "gain", "pan", "mute", "solo", "locked"}:
+                raise ValueError("Invalid track fields.")
+            kind, key, name = track["kind"], track["id"], track["name"]
+            if kind not in ("video", "audio") or (kind == "video" and audio_seen):
+                raise ValueError("Video layers must precede audio tracks.")
+            audio_seen = kind == "audio"
+            if (not isinstance(key, str) or not re.fullmatch(kind[0] + r"[1-9][0-9]{0,5}", key)
+                    or key in identifiers):
+                raise ValueError("Each track needs a unique ID matching its type.")
+            identifiers.add(key)
+            if not isinstance(name, str) or not name.strip() or len(name) > 64 or not name.isprintable():
+                raise ValueError("Choose a track name up to 64 characters.")
+            if (not scalar(track["gain"]) or not scalar(track["pan"], -1, 1)
+                    or not all(type(track[b]) == bool for b in ("mute", "solo", "locked"))):
+                raise ValueError("Invalid track controls.")
+            if not isinstance(track["clips"], list) or total + len(track["clips"]) > MAX_CLIPS:
+                raise ValueError("A timeline can contain up to 500 clips.")
+            total += len(track["clips"])
+            cursor = 0
+            for clip in track["clips"]:
+                if not isinstance(clip, dict) or not clip.keys() <= {
+                        "at", "start", "end", "shot", "media", "gain", "opacity",
+                        "transition", "duration", "fadeIn", "fadeOut"}:
+                    raise ValueError("Invalid clip fields.")
+                self._source(clip, kind, media)
+                if type(clip.get("at")) != int or clip["at"] < cursor:
+                    raise ValueError("Sort clips by start frame without overlapping on a track.")
+                cursor = finish(clip)
+                if cursor > self.fps * MAX_SECONDS:
+                    raise ValueError("Keep the timeline within 10 minutes.")
+                if not scalar(clip.get("gain", 1)) or not scalar(clip.get("opacity", 1), 0, 1):
+                    raise ValueError("Invalid clip gain or opacity.")
+                for field in ("duration", "fadeIn", "fadeOut"):
+                    value = clip.get(field, 0)
+                    if type(value) != int or not 0 <= value <= clip["end"] - clip["start"]:
+                        raise ValueError("Set fades and transitions within the clip length.")
+                transition = clip.get("transition", "cut")
+                if (transition not in ("cut", "dissolve", "wipe", "dip")
+                        or (kind == "audio" and transition != "cut")
+                        or ((transition == "cut") != (clip.get("duration", 0) == 0))):
+                    raise ValueError("Choose a valid video transition and duration.")
 
     def read(self):
+        return self._read(False)
+
+    def read_timeline(self):
+        return self._read(True)
+
+    def _read(self, multitrack):
         media = self.media()
-        result = dict(clips=[], revision="", media=list(media.values()))
+        result = dict(revision="", media=list(media.values()))
+        result.update(dict(tracks=migrate([]), master=1) if multitrack else dict(clips=[]))
         if self.plan.exists():
             try:
                 raw = self.plan.read_bytes()
                 data = json.loads(raw)
-                if (not isinstance(data, dict) or
-                        any(data.get(k) != v for k, v in self.project.signature.items())):
+                if (not isinstance(data, dict) or type(data.get("version")) != int
+                        or data["version"] not in (1, 2)
+                        or any(data.get(k) != v for k, v in self.project.signature.items() if k != "version")):
                     raise ValueError("This timeline belongs to a different film revision.")
-                self.validate(data.get("clips"), media)
-                result.update(clips=data["clips"], revision=hashlib.sha256(raw).hexdigest())
+                if data["version"] == 1:
+                    self.validate(data.get("clips"), media)
+                    if multitrack:
+                        tracks = migrate(data["clips"])
+                        self.validate_timeline(tracks, 1, media)
+                        result.update(tracks=tracks)
+                    else:
+                        result.update(clips=data["clips"])
+                else:
+                    if not multitrack:
+                        raise ValueError("Reopen Camera Studio to edit this multitrack sequence.")
+                    self.validate_timeline(data.get("tracks"), data.get("master"), media)
+                    result.update(tracks=data["tracks"], master=data["master"])
+                result.update(revision=hashlib.sha256(raw).hexdigest())
             except (OSError, ValueError, RecursionError) as error:
                 result["warning"] = f"{error} Restore or rename timeline.json before saving."
         return result
 
     def save(self, clips, revision):
+        return self._save(dict(self.project.signature, clips=clips), revision)
+
+    def save_timeline(self, tracks, master, revision):
+        return self._save(dict(self.project.signature, version=2, tracks=tracks, master=master), revision)
+
+    def _save(self, document, revision):
         self.project.check_source()
         with self.project.lock:
-            current = self.read()
+            multitrack = document["version"] == 2
+            current = self._read(multitrack)
             if "warning" in current:
                 raise ValueError(current["warning"])
             if current["revision"] != revision:
                 raise ValueError("Timeline changed in another window. Reload before saving.")
-            self.validate(clips, {m["id"]: m for m in current["media"]})
-            raw = (json.dumps(dict(self.project.signature, clips=clips), indent=2) + "\n").encode()
+            media = {m["id"]: m for m in current["media"]}
+            if multitrack:
+                self.validate_timeline(document["tracks"], document["master"], media)
+            else:
+                self.validate(document["clips"], media)
+            raw = (json.dumps(document, indent=2) + "\n").encode()
             with tempfile.TemporaryDirectory(dir=self.plan.parent) as tmp:
                 pending = Path(tmp) / self.plan.name
                 pending.write_bytes(raw)
@@ -190,11 +326,20 @@ class Sequence:
             return {"revision": hashlib.sha256(raw).hexdigest()}
 
     def export(self, clips, edits):
+        self.validate(clips, self.media())
+        return self._export(migrate(clips), 1, edits, clips)
+
+    def export_timeline(self, tracks, master, edits):
+        self.validate_timeline(tracks, master, self.media())
+        return self._export(tracks, master, edits)
+
+    def _export(self, tracks, master, edits, legacy=None):
         self.project.check_source()
         media = self.media()
-        self.validate(clips, media)
+        clips = [clip for track in tracks for clip in track["clips"]]
         if not clips:
             raise ValueError("Add a clip before exporting.")
+        frames = max(map(finish, clips))
         self.project.table(edits)
         folder = guide.out / self.project.name / "camera-takes"
         folder.mkdir(parents=True, exist_ok=True)
@@ -203,25 +348,34 @@ class Sequence:
             raise ValueError("This take already exists. Retry to create a fresh take.")
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             tmp = Path(temp)
-            # Do not expose the individually rendered temporary clips as takes.
+            # Do not expose the individually rendered temporary angles as takes.
             project = copy.copy(self.project)
             project.outputs = {}
             sources = {}
-            for clip in clips:
-                if "media" in clip:
-                    sources[clip["media"]] = self.media_path(clip["media"])
-                elif clip["shot"] not in sources:
-                    shot = clip["shot"]
-                    sources[shot] = project.export(edits, shot=shot, destination=tmp / f"{shot}.mp4")
-            movie = tmp / "sequence.mp4"
-            assemble(clips, sources, self.fps, movie)
-            frames = sum(c["end"] - c["start"] for c in clips)
-            stream = inspect_movie(movie, self.fps, frames)
+            for track in active_tracks(tracks, "video"):
+                for clip in track["clips"]:
+                    if "media" in clip:
+                        key = clip["media"]
+                        sources[key] = self.media_path(key), media[key]["frames"]
+                    elif clip["shot"] not in sources:
+                        shot = clip["shot"]
+                        path = project.export(edits, shot=shot, destination=tmp / f"{shot}.mp4")
+                        sources[shot] = path, project.shots[str(shot)]["frames"]
+            picture, movie = tmp / "picture.mp4", tmp / "sequence.mp4"
+            compose(tracks, sources, self.fps, frames, encoder(self.fps), picture)
+            sound = mix(tracks, master, self.audio_path, self.fps, frames, picture, movie)
+            stream = inspect_movie(movie, self.fps, frames, sound)
+            used = {clip["media"] for clip in clips if "media" in clip}
             record = dict(file=output.name, film=project.name, fps=self.fps, frames=frames,
                           renderer="ffmpeg", encoder="libx264",
-                          clips=clips, media=[media[k] for k in sources if k in media],
+                          media=[media[k] for k in sorted(used)],
                           camera_plan=dict(project.signature, shots=edits), video=stream,
                           mp4_sha256=guide.digest(movie))
+            if legacy is None:
+                record.update(tracks=tracks, master=master,
+                              audio=dict(codec="aac", channels=2, sample_rate=RATE) if sound else None)
+            else:
+                record["clips"] = legacy
             metadata = movie.with_suffix(".json")
             metadata.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
             movie.replace(output)

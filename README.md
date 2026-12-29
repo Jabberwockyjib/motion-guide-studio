@@ -25,9 +25,9 @@ You can also double-click **Camera Studio.command** in Finder. Keep Terminal ope
 
 **Try a suggestion.** In [Co-Director](docs/EDITING.md#try-a-camera-proposal), lock the frames you like and describe a move. Compare it to your camera before applying. Claude Code and Codex CLI can generate suggestions directly. Antigravity uses a copy and paste brief. Direct requests send numeric camera context, the shot title and your direction to your provider and can use account credits.
 
-**Cut a sequence.** Switch to [Sequence](docs/EDITING.md#assemble-a-sequence) to combine film shots and local videos on one track. Trim, split, duplicate and reorder clips, then render the cut as a silent 1080p MP4.
+**Cut a sequence.** Switch to [Sequence](docs/EDITING.md#assemble-a-sequence) to layer shots, trim clips, add transitions and mix stereo audio. Rearrange the panels to suit your screen. Ask [Edit Co-Director](docs/EDITING.md#edit-with-chat) for a change, preview it, then apply or discard. Export a 1080p MP4 with the mix or a silent guide.
 
-[![A three-shot edit in the Sequence workspace](docs/assets/sequence.png)](docs/EDITING.md#assemble-a-sequence)
+[![Layered video, sound, transitions and editing chat in Sequence](docs/assets/sequence.png)](docs/EDITING.md#assemble-a-sequence)
 
 ## Choose how you work
 

@@ -4,7 +4,7 @@ import test from 'node:test';
 
 // Load the browser module as ESM even on Node versions that treat .js as CommonJS.
 const source = await readFile(new URL('../camera/layout.js', import.meta.url));
-const {defaultLayout, movePanel, arrange} = await import('data:text/javascript;base64,' + source.toString('base64'));
+const {defaultLayout, sequenceLayout, movePanel, arrange} = await import('data:text/javascript;base64,' + source.toString('base64'));
 
 const ids = ['inspector', 'pathPanel', 'picture', 'rail', 'transport'];
 const width = 2000, height = 1300;
@@ -62,6 +62,26 @@ test('every drop preserves each panel once and leaves the source tree unchanged'
       else if (edge === 'right') assert.ok(b.x + b.w <= a.x);
       else if (edge === 'top') assert.ok(a.y + a.h <= b.y);
       else assert.ok(b.y + b.h <= a.y);
+    }
+  }
+});
+
+test('Sequence docking and resize preserve all five panels across desktop layouts', () => {
+  const edit = ['seqAssistant', 'seqBin', 'seqInspector', 'seqMonitor', 'seqTimeline'];
+  for (const [w, h] of [[780, 530], [1024, 660], [1440, 840], [1920, 1050]]) {
+    for (const stack of [false, true]) {
+      const tree = sequenceLayout(w, h, stack);
+      const {panels, dividers} = arrange(tree, w, h);
+      assert.equal(dividers.length, 4);
+      assert.deepEqual(Object.keys(panels).sort(), edit);
+      for (const id of edit) {
+        const next = movePanel(tree, id, 'seqMonitor', 'center');
+        assert.deepEqual(arrange(next, width, height).panels[id], arrange(tree, width, height).panels.seqMonitor);
+        for (const edge of ['top', 'bottom', 'left', 'right']) {
+          const dock = movePanel(tree, id, 'seqInspector', edge);
+          assert.deepEqual(Object.keys(arrange(dock, width, height).panels).sort(), edit);
+        }
+      }
     }
   }
 });

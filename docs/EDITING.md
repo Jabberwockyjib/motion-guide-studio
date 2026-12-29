@@ -26,32 +26,59 @@ Try this on the first shot of the included Coast film.
 
 ## Assemble a sequence
 
-![Sequence view with three trimmed Coast shots, source bin, program monitor and timeline](assets/sequence.png)
+![Coast with two picture layers, two audio tracks, transitions and the Edit Co-Director panel](assets/sequence.png)
 
-**Sequence** is a single video track with straight cuts. Use it to assemble a silent motion guide. It does not mix sound or add transitions.
+Open **Sequence** for the timeline, or add `#sequence` to your local Studio URL. The five panels have their own layout. Drag the dotted handle on Sources, Program, Inspector, Edit Co-Director or Timeline. Drop it in the center of another panel to swap, or near an edge to dock there. You can also click two handles to swap. Drag the dividers or focus one and press arrow keys. Hold Shift for larger steps. Double-click a divider to balance its sides.
 
-1. Choose a shot under **Sources**. Play or scrub to the first frame you want and press **I**. Move to the last frame and press **O**. Both frames appear in the cut. The fields also accept exact frame numbers.
-2. Add the selected range to the timeline. Use the **+** beside a source to append its marked range again. **Add all shots** appends the entire film in shot order.
-3. Click a timeline clip to inspect it. Drag it to change the order or use **Move left** and **Move right**. Drag a clip edge to trim it. Later clips close the gap automatically. **Full length** restores the source range.
-4. Scrub the ruler to a cut point and press **S**. The frame under the playhead becomes the first frame of the second clip. Duplicate and delete clips as needed. The zoom controls change the timeline scale.
-5. Press Space to play the current source or sequence. From a source preview, choose **Back to timeline** to watch the cut. Use **Save sequence** to keep the edit list. **Render sequence** writes a fresh 1920 × 1080 H.264 MP4 and JSON record under `renders/<film>/camera-takes/`.
+**Layout → Wide monitor** stacks Sources and Inspector. **Reset layout** restores the default. Studio remembers the arrangement in `.build/sequence-layout.json`, separately from Camera. Narrow windows stack panels until there's room to dock them again.
 
-Each shot in the current film follows its latest camera edits, including applied changes you have yet to save. **Save path** and **Save sequence** are independent. Save both before closing if you changed both. To use two different cameras for one shot, render the first take, import that MP4 as a fixed angle, then adjust the live shot.
+### Build a cut
 
-### Importing and storing media
+1. Choose a shot or imported file in **Sources**. Scrub and press **I** at the first frame to include, then **O** at the last. Use **Timeline** to return to the program monitor.
+2. Click a track label to target it. Press **+** beside a source to append its marked range. **Place at playhead** places it in a gap. **Add all shots** appends the full C++ film. Use **+ Video** or **+ Audio** to create more tracks. V2 appears over V1. Empty space reveals lower layers or black.
+3. Click a clip to inspect it. **Position** sets its start on the timeline in frames. Drag a clip to another matching track or into a gap. Edges snap near cuts and the playhead. Hold Option to move freely. Drop over another clip on the same track to reorder, or use the left and right buttons. Clips on one track cannot overlap.
+4. Drag a clip edge to trim. With **Ripple** on, trimming or deleting shifts later clips on that track. With Ripple off, deleting leaves a gap and trims preserve the timeline positions of the remaining frames. Picture and sound are independent. To maintain sync, trim them together by applying the same frame changes on each track.
+5. Press **S** to split the selected track at the playhead. Duplicate inserts a copy and pushes later clips on the same track forward. To remove a track, clear its clips, click its label and choose **Remove empty track** in Inspector.
 
-Use **Import** to add a local MP4, MOV, M4V or WebM, including a shot rendered from another film. Up to 512 MiB and 10 minutes per file are supported. The editor converts the picture to the project frame rate and fits it in 1080p, adding bars as needed. It leaves the original file alone and discards audio from the working copy. This happens on your Mac.
+Each C++ shot follows the current camera path, including unsaved adjustments. To use two views of one shot, render the first take, import it as a fixed angle and adjust the live C++ shot.
 
-The sequence stores up to 500 clips. The list lives in `films/<film>/timeline.json` and uses zero-based frame numbers with an exclusive end in JSON. Keep the corresponding `.build/studio-sequences/<film>/<fps>/` folder with it. The normalized media lives there, so removing that folder can break a saved sequence. Both paths are ignored by Git. Restore missing media or rename a conflicting timeline before starting a new one.
+### Transitions and sound
+
+Select the **incoming video clip** and choose **Cut**, **Dissolve**, **Wipe** or **From black** in Inspector. Set the length in frames. At 24 fps, 12 frames is half a second. A dissolve or left-to-right wipe continues the adjacent outgoing take beyond its trim, holding the last source frame if it runs out. After a gap, the transition reveals the new clip over the layers below. The cut stays the same length. Use **Opacity** for a sustained blend.
+
+**Import** accepts MP4, MOV, M4V, WebM, WAV, MP3, M4A, AAC, FLAC, OGG and AIFF files up to 512 MiB and 10 minutes each. Video is fitted to 1080p at the project frame rate. Studio converts sound to stereo 48 kHz PCM for local editing and displays its waveform. Importing leaves originals alone. Adding a video with sound places its audio on an available audio track at the same frame. You can also choose **Add audio only**. Reimport older silent working copies from their original files to recover sound.
+
+- Click an audio clip to adjust its gain and the number of frames to fade in or out. Crossfade two sounds by overlapping them on separate tracks and fading one out while the other fades in.
+- Select an audio track to adjust gain and stereo pan. The **Master** fader controls the entire mix. Gain is linear, so 100% is unity and 50% halves amplitude. Lower levels if the sum clips. Pan reduces the opposite channel.
+- **M** mutes and **S** solos. Video and audio have separate solo groups. Muting wins over solo. Lock a track to protect its clips and settings during manual or assisted editing. A master change still affects the overall sound.
+
+### Edit with chat
+
+Choose **Claude Code** or **Codex CLI** inside **Edit Co-Director**. Ask a question or request a specific change. Press **Send** or Command-Enter. For example, try the following direction.
+
+> Leave V2 alone. Add a six-frame dissolve at the second cut on V1. Lower A2 to 40% and fade out A1 over the last 18 frames. Keep the full running time.
+
+The editor sends the current cut, playhead, selection, settings, source lengths, your request and up to four recent exchanges for that assistant through its CLI. Account usage may apply. The assistant gets aliases for imported sources in the cut. It receives no picture, audio, filenames or track names from Studio. Tell it what A1 and A2 contain and where the beats fall. It can propose trims, cuts, clip placements, transitions and mixer changes on existing tracks. It cannot listen for beats or inspect the imagery from this brief.
+
+For a separate ChatGPT conversation or another assistant, select **ChatGPT · copy & paste**. Enter a direction, click **Prepare brief**, then **Copy edit brief**. Paste the text into your chat and paste the returned JSON into **Preview reply**. Prepare a new brief if the cut has changed. Studio cannot read other chats. Each edit conversation is separate from camera suggestions and stays in this browser tab until cleared or reloaded.
+
+Review a proposal by playing or scrubbing the timeline. **Discard** returns to your own cut. **Apply edit** adds one undoable change. Proposals cannot save or render. Studio rejects unknown sources, locked-track changes, invalid controls, overlaps and out-of-bounds ranges.
+
+### Save and export
+
+**Save sequence** writes `films/<film>/timeline.json`. Keep its media in `.build/studio-sequences/<film>/<fps>/`. Both paths are ignored by Git. Back up both together. Previous single-track edits open as V1 with an empty A1. The file only changes when saved. Older editors cannot open the new multitrack format. A mismatched source or missing import blocks saving until restored. **Save path** and **Save sequence** are independent. Save both if you edited both.
+
+Sequences support up to 32 tracks, 500 clips and 10 minutes. JSON frame ranges start at zero and exclude the end. The last clip end determines duration, including muted tracks. **Render sequence** writes a fresh 1920 × 1080 H.264 MP4 and a JSON record under `renders/<film>/camera-takes/`. An active audio track with clips adds stereo AAC. Mute audio tracks to export a silent guide. Playback may skip frames under load. Pause for precise inspection. The camera renderer and ordinary command-line guide exports keep their original silent workflow.
 
 ### Sequence shortcuts
 
 | Key | Action |
 | --- | --- |
 | Space | Play or pause |
-| Left / Right | Step a frame |
+| Left / Right | Step one frame |
 | I / O | Set the first or last included frame |
 | S | Split at the playhead |
 | Delete / Backspace | Remove the selected clip |
-| Command-Z / Shift-Command-Z | Undo / redo a timeline edit |
+| Command-Z / Shift-Command-Z | Undo / redo an edit |
 | Command-S | Save sequence |
+| Command-Enter in chat | Send or preview |
