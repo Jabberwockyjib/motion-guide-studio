@@ -21,18 +21,43 @@ A local web server opens your browser. Keep its Terminal open while you work. Pr
 2. Drag the preview in **Orbit** to change the viewpoint. **Pan** moves the camera and target together. **Dolly** changes the distance to the target. Scrolling over the picture also dollies.
 3. In **Camera path**, drag the cyan camera or gold target. Switch between **Top** (X/Z), **Side** (Z/Y) and **Front** (X/Y). Drag the background to pan the map, scroll to zoom or use the fit icon. Map navigation leaves the shot untouched.
 4. Adjust the lens in millimetres or roll in degrees. Type coordinates in metres or drag their axis letters, holding Shift for larger steps. Y points up. Aim slightly off the vertical to keep the camera's right axis defined.
-5. Click the timeline diamonds to revisit keys. The first edit pins the original endpoints unless you edit an endpoint itself. **Smooth** eases each change in and out. **Linear** applies it at a steady rate. The dotted path shows the original move.
+5. Click the timeline diamonds to revisit keys. The first edit pins the original endpoints unless you edit an endpoint itself. Choose a timing curve for the shot or for a single move under **Interpolation**. The dotted path shows the original move.
 6. Press **C** to compare the original, then press it again to resume editing. Use **Reset shot** to remove a shot's edits. Undo and redo work across shots within a session.
 7. **Save path** stores keys for all shots in `films/<film>/camera-path.json`. **Render shot** exports the current edit, including unsaved changes. Its arrow menu also offers **Render full guide**.
 
 | Shortcut | Action |
 | --- | --- |
+| O / P / D | Orbit / Pan / Dolly |
+| Shift + drag in preview | Pan temporarily |
 | Space | Play or pause |
 | Left / Right | Step one frame |
 | K | Add or remove a key at the current frame |
 | C / G / F | Compare original / grid / expand preview |
 | Command-Z / Shift-Command-Z | Undo / redo |
 | Command-S | Save the path |
+
+## Time a move between keys
+
+In **Camera → Interpolation**, set **Shot** to the default curve for that shot. Scrub between two keyframes to see their frame range and a cyan line on the timeline. Choose a curve next to the frame range to change just that move. Choose **Use shot** to follow the shot setting again. At a keyframe, the range starts there. At the last key, it shows the move into that key. Adjacent frames have no intermediate position to adjust.
+
+| Curve | How the camera adjustment changes |
+| --- | --- |
+| Linear | Changes at a steady rate. |
+| Gentle | Blends Linear and Smooth equally. Keeps some speed through the keys. |
+| Smooth | Starts and ends at zero speed. This is the default. |
+| Smoother | Lingers near both keys and travels faster through the middle. |
+| Ease In | Starts slowly and accelerates. |
+| Ease Out | Starts quickly and decelerates to a stop. |
+
+For example, add a key in the middle of a push toward a subject. Use **Ease In** on the first half and **Ease Out** on the second. Press Space from the beginning to watch the camera accelerate through the middle key and settle on the subject. The curves apply to your adjustments. Any movement in the underlying C++ shot still plays.
+
+## Arrange your workspace
+
+On a desktop, drag the header of **Shots**, **Preview**, **Timeline**, **Camera path** or **Camera**. Drop on the center of another panel to swap, or near its edge to dock above, below or beside it. The shaded area previews the destination. You can also click the dotted handles of two panels in sequence to swap them.
+
+- Drag a divider to resize. With a divider focused, use arrow keys for 10-pixel steps or hold Shift for 40-pixel steps. Double-click to balance the split. Escape cancels a drag.
+- **Layout → Preview beside path** puts the two views side by side. **Layout → Reset layout** restores the starting arrangement and keeps your camera changes.
+- Camera Studio remembers the layout across films and restarts in the local checkout’s `.build/studio-layout.json`. Layout changes save independently from **Save path**. Smaller windows temporarily use a simpler layout. Widen the window to restore the saved one. **F** toggles the expanded preview without losing the layout.
 
 ## Export and handoff
 
@@ -49,7 +74,7 @@ To render the original C++ move with no manual changes, run `python3 mac_guide.p
 
 ## For film authors
 
-Each key stores the camera XYZ, target XYZ, lens and roll at a shot-local frame. The editor interpolates **differences from the authored camera**. Changing the lens preserves the original position, tracking and timing. Before the first key and after the last, the closest correction holds. There is no interpolation across shots.
+Each key stores the camera XYZ, target XYZ, lens and roll at a shot-local frame. The editor interpolates **differences from the authored camera**. Changing the lens preserves the original position, tracking and timing. The optional `segments` object maps each starting keyframe number to its timing curve. New keys inserted within an override inherit that curve. Before the first key and after the last, the closest correction holds. There is no interpolation across shots.
 
 A camera plan is tied to the film's C++ source revision. Restart the editor after changing C++ files. If a saved plan belongs to an older revision, keep a copy under a different name and review the new framing before making a new plan. Saved camera plans and local preferences are ignored by Git.
 
@@ -59,4 +84,4 @@ To customize the launcher, create `camera-studio.local.json` beside `camera_stud
 {"film":"coast","title":"Coast","shot":1,"cuts":{}}
 ```
 
-On macOS, run `python3 -B tests/camera_studio_test.py` for CPU integration tests. With Node 18 or later, run `node --test tests/camera_path.mjs` to check browser interpolation. Node is optional for editing and rendering.
+On macOS, run `python3 -B tests/camera_studio_test.py` for CPU integration tests. With Node 18 or later, run `node --test tests/camera_path.mjs tests/camera_layout.mjs` to check camera interpolation and panel layout. Node is optional for editing and rendering.

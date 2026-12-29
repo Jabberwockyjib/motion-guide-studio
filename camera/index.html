@@ -13,6 +13,14 @@
   <div id="film"></div>
   <span class="grow"></span>
   <span id="status" role="status"></span>
+  <div id="arrange" hidden>
+    <button id="layoutButton" data-icon="layout" aria-expanded="false" aria-controls="layoutOptions">Layout</button>
+    <div id="layoutOptions" hidden>
+      <button id="sideBySide" data-icon="beside">Preview beside path</button>
+      <button id="resetLayout" data-icon="reset">Reset layout</button>
+      <p>Drag a panel header to an edge to dock it or to the center to swap. Drag dividers to resize.</p>
+    </div>
+  </div>
   <button id="help" data-icon="help" title="Controls and shortcuts" aria-label="Controls and shortcuts"></button>
   <button id="undo" data-icon="undo" title="Undo (⌘ Z)" aria-label="Undo"></button>
   <button id="redo" data-icon="redo" title="Redo (⇧ ⌘ Z)" aria-label="Redo"></button>
@@ -29,21 +37,24 @@
     <nav aria-label="Film shots" id="shots"></nav>
   </aside>
   <section id="stage">
-    <div class="bar shotBar">
-      <span id="number" class="mono"></span><h1 id="title">Loading film…</h1>
-      <span class="grow"></span>
-      <button id="compare" data-icon="compare" aria-pressed="false" title="Toggle the original C++ camera (C)">Original</button>
-      <button id="grid" data-icon="grid" aria-pressed="false" aria-label="Rule of thirds grid" title="Rule of thirds (G)"></button>
-      <button id="expand" data-icon="expand" title="Expand preview (F)" aria-label="Expand preview"></button>
-    </div>
-    <div id="monitor">
-      <div id="gate">
-        <canvas id="viewer" aria-label="Film camera preview"></canvas>
-        <div id="thirds" hidden></div>
-        <div id="badge" hidden>Original camera</div>
+    <section id="picture">
+      <div class="bar shotBar">
+        <span id="number" class="mono"></span><h1 id="title">Loading film…</h1>
+        <span class="grow"></span>
+        <button id="compare" data-icon="compare" aria-pressed="false" title="Toggle the original C++ camera (C)">Original</button>
+        <button id="grid" data-icon="grid" aria-pressed="false" aria-label="Rule of thirds grid" title="Rule of thirds (G)"></button>
+        <button id="expand" data-icon="expand" title="Expand preview (F)" aria-label="Expand preview"></button>
       </div>
-      <div id="loading">Loading geometry…</div>
-    </div>
+      <div id="monitor">
+        <div id="gate">
+          <canvas id="viewer" aria-label="Film camera preview"></canvas>
+          <div id="thirds" hidden></div>
+          <div id="badge" hidden>Original camera</div>
+        </div>
+        <span id="modeBadge" role="status" hidden></span>
+        <div id="loading">Loading geometry…</div>
+      </div>
+    </section>
     <div id="transport">
       <div class="bar">
         <span id="clock" class="mono"></span><span class="grow"></span>
@@ -73,9 +84,9 @@
     <div id="controls">
       <section>
         <div id="modes" class="switch">
-          <button data-mode="orbit" class="active" data-icon="orbit">Orbit</button>
-          <button data-mode="pan" data-icon="pan">Pan</button>
-          <button data-mode="dolly" data-icon="dolly">Dolly</button>
+          <button data-mode="orbit" class="active" data-icon="orbit" title="Orbit (O)" aria-keyshortcuts="O" aria-pressed="true">Orbit<kbd aria-hidden="true">O</kbd></button>
+          <button data-mode="pan" data-icon="pan" title="Pan (P)" aria-keyshortcuts="P" aria-pressed="false">Pan<kbd aria-hidden="true">P</kbd></button>
+          <button data-mode="dolly" data-icon="dolly" title="Dolly (D)" aria-keyshortcuts="D" aria-pressed="false">Dolly<kbd aria-hidden="true">D</kbd></button>
         </div>
         <p id="hint">Drag the preview to orbit. Scroll to dolly.</p>
       </section>
@@ -93,7 +104,16 @@
         <input type="range" id="roll" min="-180" max="180" step=".1">
       </section>
       <section id="motion">
-        <div class="param"><label for="ease">Interpolation</label><select id="ease"><option value="smooth">Smooth</option><option value="linear">Linear</option></select></div>
+        <h3>Interpolation</h3>
+        <div class="param timing">
+          <label for="ease"><svg viewBox="0 0 32 20" aria-hidden="true"><path id="shotCurve"/></svg>Shot</label>
+          <select id="ease" aria-label="Shot interpolation"></select>
+        </div>
+        <div class="param timing" id="interval" hidden>
+          <label for="segment"><svg viewBox="0 0 32 20" aria-hidden="true"><path id="segmentCurve"/></svg><span id="spanFrames"></span></label>
+          <select id="segment" aria-label="Interpolation between these keyframes"></select>
+        </div>
+        <p id="curveHint"></p>
         <div class="param"><h3>Keyframes</h3><span id="keyCount" class="mono"></span></div>
         <button id="key" class="outlined" data-icon="addKey">Add keyframe</button>
         <div id="keylist"></div>
@@ -109,7 +129,9 @@
   <p>Choose a shot and scrub to a frame. Drag in the preview to orbit, pan or dolly. In the path view, drag the blue camera or gold target. Change planes to edit height or depth.</p>
   <p>Camera changes are offsets from the C++ move. Adjust a second frame to shape the transition. Click a diamond to revisit a key. Reset shot restores its original camera.</p>
   <p>Save path writes the edits for all shots to <code id="filename"></code>. Render shot exports a new silent MP4 with the current edits. Open the arrow beside it to export the full film.</p>
-  <dl><dt>Space</dt><dd>Play or pause</dd><dt>← / →</dt><dd>Step one frame</dd><dt>K</dt><dd>Add or remove key</dd><dt>C / G / F</dt><dd>Original view / Grid / Expand</dd><dt>⌘ Z / ⇧ ⌘ Z</dt><dd>Undo / Redo</dd><dt>⌘ S</dt><dd>Save path</dd></dl>
+  <p>Drag a panel header onto another panel to swap them, or to its edge to dock there. Drag a divider to resize it. Use Layout → Reset layout to restore the starting view.</p>
+  <p>Choose a shot timing curve under Interpolation. With two or more keys, use the frame range below it to change just that move.</p>
+  <dl><dt>O / P / D</dt><dd>Orbit / Pan / Dolly</dd><dt>Shift + drag</dt><dd>Pan temporarily</dd><dt>Space</dt><dd>Play or pause</dd><dt>← / →</dt><dd>Step one frame</dd><dt>K</dt><dd>Add or remove key</dd><dt>C / G / F</dt><dd>Original view / Grid / Expand</dd><dt>⌘ Z / ⇧ ⌘ Z</dt><dd>Undo / Redo</dd><dt>⌘ S</dt><dd>Save path</dd></dl>
 </dialog>
 <dialog id="result">
   <form method="dialog"><button data-icon="close" aria-label="Close"></button></form>

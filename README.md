@@ -21,6 +21,8 @@ You can also double-click **Camera Studio.command** in Finder. Keep Terminal ope
 
 **Try a move.** Select **Approach the cape**, scrub to the middle of the shot and drag the preview to orbit the lighthouse. Drag the cyan camera or gold target below the picture. Press Space to play and C to compare the original. **Save path** stores your changes separately. **Render shot** creates a new MP4. Its arrow menu exports the full guide.
 
+**Direct the shot.** Press **O** for Orbit, **P** for Pan or **D** for Dolly. Choose from six timing curves for the shot or one move between keys. Drag panel headers to rearrange the workspace and dividers to resize it. [Explore timing and layout controls](docs/CAMERA.md#time-a-move-between-keys).
+
 ## Choose how you work
 
 | Workflow | Start here |
@@ -82,7 +84,7 @@ On Windows substitute `python guide.py` for `python3 mac_guide.py`. Find the MP4
 
 ## Tests
 
-Mac users can run `python3 tests/starter.py --compare-metal` to compare the native renderers and `python3 tests/camera_studio_test.py` to test the optional editor bridge and MP4 export. Run `node --test tests/camera_path.mjs` with Node 18+ to test path interpolation. On Windows use `python tests/starter.py`.
+Mac users can run `python3 tests/starter.py --compare-metal` to compare the native renderers and `python3 tests/camera_studio_test.py` to test the optional editor bridge and MP4 export. Run `node --test tests/camera_path.mjs tests/camera_layout.mjs` with Node 18+ to test path interpolation and layout. On Windows use `python tests/starter.py`.
 
 ## Credits and license
 

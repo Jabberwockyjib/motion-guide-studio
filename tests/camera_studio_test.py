@@ -13,6 +13,12 @@ import guide
 import mac_guide
 
 
+LAYOUT = dict(axis="x", ratio=.2, a="rail",
+              b=dict(axis="y", ratio=.75, a="picture",
+                     b=dict(axis="x", ratio=.6, a="transport",
+                            b=dict(axis="x", ratio=.5, a="pathPanel", b="inspector"))))
+
+
 @unittest.skipUnless(sys.platform == "darwin", "Camera Studio uses the Mac compiler")
 class CameraStudioTest(unittest.TestCase):
     @classmethod
@@ -25,6 +31,7 @@ class CameraStudioTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
         self.project.plan = self.folder / "camera-path.json"
+        self.project.layout_path = self.folder / ".build" / "studio-layout.json"
         self.base = self.project.path("2")
         self.wider = [*self.base[0][:6], 20.5, 0]
         self.edits = {"2": {"ease": "smooth", "keys": {"0": self.wider}}}
@@ -41,11 +48,41 @@ class CameraStudioTest(unittest.TestCase):
 
     def test_offsets_preserve_tracking(self):
         keys = {"0": self.wider, "4": self.base[4]}
-        for easing, ratio in (("linear", .25), ("smooth", .15625)):
+        for easing, ratio in (("linear", .25), ("smooth", .15625), ("gentle", .203125),
+                              ("smoother", .103515625), ("ease-in", .0625), ("ease-out", .4375)):
             poses = studio.bake(self.base, {"ease": easing, "keys": keys})
             self.assertEqual(poses[1][:6], self.base[1][:6])
             self.assertAlmostEqual(poses[1][6], 20.5 * (1 + ratio))
             self.assertEqual(poses[4:], self.base[4:])
+            self.assertEqual(poses, studio.bake(self.base, {"keys": keys, "segments": {"0": easing}}))
+
+    def test_segment_timing_and_reload(self):
+        keys = {str(i): [*self.base[i][:-1], self.base[i][-1] + 8 * i] for i in (12, 8, 4, 0)}
+        edit = dict(keys=keys, segments={"0": "ease-in", "8": "ease-out"})
+        poses = studio.bake(self.base, edit)
+        for frame, key in keys.items():
+            self.assertEqual(poses[int(frame)], key)
+        for frame, offset in ((1, 2), (5, 37), (9, 78), (13, 96)):
+            self.assertEqual(poses[frame][-1], self.base[frame][-1] + offset)
+        edit["ease"] = "linear"
+        self.assertEqual(studio.bake(self.base, edit)[5][-1], self.base[5][-1] + 40)
+        self.project.save({"2": edit}, "")
+        self.assertEqual(self.project.read()[0], {"2": edit})
+
+    def test_invalid_segments(self):
+        keys = {"0": self.wider, "4": self.base[4]}
+        for ease in ("bogus", "constructor", "__proto__", None, 0, ["linear"]):
+            with self.subTest(ease=ease), self.assertRaises(ValueError):
+                studio.bake(self.base, {"keys": {}, "ease": ease})
+            with self.subTest(segment=ease), self.assertRaises(ValueError):
+                studio.bake(self.base, {"keys": keys, "segments": {"0": ease}})
+        for segments in (None, [], True, "linear", {"1": "linear"}, {"4": "linear"}, {"00": "linear"}):
+            with self.subTest(segments=segments), self.assertRaises(ValueError):
+                studio.bake(self.base, {"keys": keys, "segments": segments})
+        with self.assertRaises(ValueError):
+            studio.bake(self.base, {"keys": {}, "segments": {"0": "smooth"}})
+        with self.assertRaises(ValueError):
+            studio.bake(self.base, {"keys": keys, "segment": {"0": "smooth"}})
 
     def test_across_cut(self):
         # ID pass identifies the ball independent of lighting. Half the focal
@@ -78,6 +115,35 @@ class CameraStudioTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.read()
 
+    def test_layout_is_independent_of_camera_edits(self):
+        p = self.project
+        self.assertIsNone(p.layout())
+        rev = p.save(self.edits, "")["revision"]
+        self.assertEqual(p.save_layout(LAYOUT), {"ok": True})
+        self.assertEqual(p.layout(), LAYOUT)
+        self.assertEqual(p.read(), (self.edits, rev))
+        p.save({}, rev)
+        self.assertEqual(p.layout(), LAYOUT)
+        p.save_layout(None)
+        self.assertIsNone(p.layout())
+        self.assertEqual(p.read()[0], {})
+
+    def test_layout_validation_and_corruption(self):
+        p = self.project
+        p.save_layout(LAYOUT)
+        for bad in ([], "rail", LAYOUT["b"], dict(LAYOUT, a="picture"), dict(LAYOUT, a="other"),
+                    dict(LAYOUT, a=None), dict(LAYOUT, axis="z"), dict(LAYOUT, extra=True),
+                    *(dict(LAYOUT, ratio=r) for r in (0, 1, -.1, 1.1, "0.5", True, float("nan"), float("inf")))):
+            with self.subTest(layout=bad), self.assertRaises(ValueError):
+                p.save_layout(bad)
+        self.assertEqual(p.layout(), LAYOUT)
+        for raw in (b"{", b'"rail"', b'{"axis": "x"}', b"[" * 2000):
+            p.layout_path.write_bytes(raw)
+            self.assertIsNone(p.layout())
+        p.save_layout(LAYOUT)
+        self.assertEqual(p.layout(), LAYOUT)
+        self.assertFalse(p.plan.exists())
+
     def test_invalid_inputs(self):
         for shot, key, pose in (("3", "0", self.wider), ("2", "48", self.wider),
                                 ("2", "0", [0] * 8), ("2", "0", [0, 1, 0, 0, 0, 0, 35, 0]),
@@ -89,6 +155,8 @@ class CameraStudioTest(unittest.TestCase):
             self.project.run("--mesh", 96)
 
     def test_shot_export(self):
+        self.edits["2"]["keys"]["24"] = self.base[24]
+        self.edits["2"]["segments"] = {"0": "smoother"}
         output = self.folder / "shot.mp4"
         self.project.export(self.edits, shot=2, destination=output)
         record = json.loads(output.with_suffix(".json").read_text())

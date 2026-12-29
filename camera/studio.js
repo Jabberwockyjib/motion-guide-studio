@@ -1,9 +1,10 @@
 import {createPreview} from './preview.js';
-import {bake, valid} from './path.mjs';
+import {bake, curve, valid} from './path.mjs';
 import {pathMap, surface} from './map.js';
 
 const $=id=>document.getElementById(id);
 const icons={
+    layout:'M3 4h18v16H3ZM9 4v16M9 14h12',beside:'M3 4h18v16H3ZM12 4v16',
     menu:'M3 5h18M3 12h18M3 19h18', close:'M5 5l14 14M5 19L19 5',
     help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4 2.9c-1 .4-1 1-1 2M12 17h.01',
     undo:'M9 5 4 10l5 5M4 10h11a5 5 0 0 1 0 10h-3',
@@ -149,7 +150,7 @@ function syncFrame(){
     $('prev').disabled=!frame;$('next').disabled=frame===base.length-1;
     const keys=keyIndices();
     $('backKey').disabled=!frame;$('nextKey').disabled=frame===base.length-1;
-    $('ease').value=edits[shot.shot]?.ease||'smooth';
+    syncTiming(keys);
     $('keyCount').textContent=keys.length;
     const keyed=keys.includes(frame);
     $('key').innerHTML=svg(keyed?'delKey':'addKey')+(keyed?'Remove keyframe':'Add keyframe');
@@ -213,8 +214,9 @@ function drawTimeline(){
     if(!w)return;
     const n=base.length, fps=project.fps;
     const x=i=>7+(w-14)*i/Math.max(1,n-1);
-    g.fillStyle='#292e35';g.fillRect(7,25,w-14,16);
-    g.fillStyle='#284852';g.fillRect(7,25,x(frame)-7,16);
+    const track=Math.max(12,h-31);
+    g.fillStyle='#292e35';g.fillRect(7,25,w-14,track);
+    g.fillStyle='#284852';g.fillRect(7,25,x(frame)-7,track);
     const stride=Math.max(1,Math.ceil(n/fps/(w/60)));
     g.font='10px Menlo, monospace';g.textBaseline='top';
     for(let i=0;i<n;i+=Math.max(1,Math.round(fps*stride/4))){
@@ -222,9 +224,14 @@ function drawTimeline(){
         g.fillStyle='#57616c';g.fillRect(x(i),major?14:18,1,major?8:4);
         if(major && x(i)<w-26){g.fillStyle='#a5aebe';g.fillText(i/fps+'s',x(i),0)}
     }
-    for(const i of cuts){g.fillStyle='#b5a57c';g.fillRect(x(i),25,1,16)}
+    for(const i of cuts){g.fillStyle='#b5a57c';g.fillRect(x(i),25,1,track)}
+    if(!original && !$('interval').hidden){
+        const start=Number($('segment').dataset.start);
+        const end=keyIndices().find(k=>k>start);
+        g.fillStyle='#64d9ed99';g.fillRect(x(start),25,x(end)-x(start),2);
+    }
     for(const i of keyIndices()){
-        g.save();g.translate(x(i),33);g.rotate(Math.PI/4);
+        g.save();g.translate(x(i),25+track/2);g.rotate(Math.PI/4);
         g.fillStyle=i===frame?'#fff':'#64d9ed';g.fillRect(-4,-4,8,8);g.restore();
     }
     const f=x(frame);g.fillStyle='#64d9ed';g.fillRect(f-1,14,2,h-14);
@@ -288,6 +295,11 @@ function change(pose){
         for(const cut of cuts){anchors.add(cut-1);anchors.add(cut)}
         for(const i of anchors)edit.keys[i]=base[i].slice();
     }
+    // Splitting a move keeps its chosen timing on both halves.
+    if(edit.segments && !edit.keys[frame]){
+        const keys=keyIndices(),start=keys.filter(i=>i<frame).at(-1);
+        if(edit.segments[start] && frame<keys.at(-1))edit.segments[frame]=edit.segments[start];
+    }
     edit.keys[frame]=pose.slice();
     recalculate();syncFrame();
 }
@@ -301,7 +313,13 @@ function toggleKey(){
         if(!edit?.keys[frame])change(focus());
         else{
             delete edit.keys[frame];
-            if(!Object.keys(edit.keys).length)delete edits[shot.shot];
+            const remaining=keyIndices();
+            if(edit.segments){
+                delete edit.segments[frame];
+                delete edit.segments[remaining.at(-1)];
+                if(!Object.keys(edit.segments).length)delete edit.segments;
+            }
+            if(!remaining.length)delete edits[shot.shot];
         }
     });
 }
@@ -315,6 +333,56 @@ async function restore(from,to){
 $('undo').onclick=()=>restore(undo,redo);$('redo').onclick=()=>restore(redo,undo);
 $('key').onclick=toggleKey;
 $('reset').onclick=()=>{one(()=>delete edits[shot.shot]);map.fit()};
+const timingStyles={
+    smooth:['Smooth','Ease into and out of the move.'],
+    gentle:['Gentle','Soften the start and finish while keeping some speed.'],
+    linear:['Linear','Apply the camera adjustment at a steady rate.'],
+    'ease-in':['Ease In','Start slowly and accelerate into the next key.'],
+    'ease-out':['Ease Out','Start quickly and slow to a stop at the next key.'],
+    smoother:['Smoother','Linger at both ends with more speed in the middle.']
+};
+function setupTiming(legacy){
+    $('segment').add(new Option('Use shot',''));
+    for(const [id,[label]] of Object.entries(timingStyles)){
+        if(legacy && !['smooth','linear'].includes(id))continue;
+        for(const el of [$('ease'),$('segment')])el.add(new Option(label,id));
+    }
+}
+function drawCurve(el,name){
+    if(el.dataset.curve===name)return;
+    const points=Array.from({length:31},(_,i)=>[1+i,18-16*curve(name,i/30)]);
+    el.setAttribute('d','M'+points.join(' L'));
+    el.dataset.curve=name;
+}
+function syncTiming(keys){
+    const edit=edits[shot.shot],style=edit?.ease||'smooth';
+    $('ease').value=style;
+    drawCurve($('shotCurve'),style);
+    // At a key, edit the outgoing move. The last key shows the incoming one.
+    let i=keys.findIndex(k=>k>frame);
+    if(i<0 && frame===keys.at(-1))i=keys.length-1;
+    const range=i>0 && 'layout' in project && keys[i]-keys[i-1]>1;
+    $('interval').hidden=!range;
+    let active=style;
+    if(range){
+        const start=keys[i-1],override=edit.segments?.[start];
+        $('spanFrames').textContent='F '+start+' → '+keys[i];
+        $('segment').dataset.start=start;
+        $('segment').value=override||'';
+        $('segment').classList.toggle('override',!!override);
+        active=override||style;
+        drawCurve($('segmentCurve'),active);
+    }
+    $('curveHint').textContent=timingStyles[active][1];
+}
+$('segment').onchange=()=>one(()=>{
+    const edit=edits[shot.shot],start=$('segment').dataset.start;
+    if(!edit || $('interval').hidden)return;
+    const segments=edit.segments??={};
+    if($('segment').value)segments[start]=$('segment').value;
+    else delete segments[start];
+    if(!Object.keys(segments).length)delete edit.segments;
+});
 $('ease').onchange=()=>one(()=>{
     const e=edits[shot.shot]??={keys:{},ease:'smooth'};
     e.ease=$('ease').value;
@@ -330,11 +398,25 @@ for(const b of $('planes').children)b.onclick=()=>{
     for(const el of b.parentNode.children)el.classList.toggle('active',el===b);
     map.setPlane(b.dataset.plane);
 };
-for(const b of $('modes').children)b.onclick=()=>{
-    mode=b.dataset.mode;
-    for(const el of b.parentNode.children)el.classList.toggle('active',el===b);
-    $('hint').textContent='Drag the preview to '+mode+'. Scroll to dolly.';
-};
+let badgeTimer;
+const modeKeys=new Map();
+for(const b of $('modes').children){
+    modeKeys.set(b.getAttribute('aria-keyshortcuts').toLowerCase(),b);
+    b.onclick=()=>{
+        if(original||drag)return;
+        mode=b.dataset.mode;
+        for(const el of $('modes').children){
+            el.classList.toggle('active',el===b);
+            el.setAttribute('aria-pressed',el===b);
+        }
+        $('hint').textContent='Drag the preview to '+mode+'. Scroll to dolly.';
+        viewer.dataset.mode=mode;
+        clearTimeout(badgeTimer);
+        $('modeBadge').textContent=mode[0].toUpperCase()+mode.slice(1);
+        $('modeBadge').hidden=false;
+        badgeTimer=setTimeout(()=>$('modeBadge').hidden=true,900);
+    };
+}
 
 function setChannel(i,value){
     if(!Number.isFinite(value))return;
@@ -442,12 +524,16 @@ $('closeRail').onclick=()=>document.body.classList.remove('railOpen');
 $('help').onclick=()=>{stop();$('tips').showModal()};
 window.onbeforeunload=e=>{if(dirty()){e.preventDefault();e.returnValue=true}};
 window.addEventListener('keydown',e=>{
-    if(document.querySelector('dialog[open]')||!base||loading)return;
+    if(e.defaultPrevented||e.isComposing||e.altKey||document.querySelector('dialog[open]')||!base||loading)return;
     const key=e.key.toLowerCase();
     if((e.metaKey||e.ctrlKey) && key==='s'){e.preventDefault();document.activeElement.blur();save();return}
-    if(e.target.matches('input,select'))return;
+    if(e.target.matches('input,select,textarea')||e.target.isContentEditable)return;
     if(e.metaKey||e.ctrlKey){
         if(key==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
+        return;
+    }
+    if(modeKeys.has(key)){
+        if(!e.repeat && !original && !drag){e.preventDefault();modeKeys.get(key).click()}
         return;
     }
     if(key==='escape'){
@@ -464,6 +550,13 @@ async function init(){
         project=await request('project');edits=project.edits;saved=JSON.stringify(edits);
         $('filename').textContent=project.plan;
         document.title=project.film+' · Camera Studio';
+        const legacy=!('layout' in project);
+        setupTiming(legacy);
+        if(legacy)notify('Reopen Camera Studio.command to enable panel layouts and new timing curves.',true);
+        else{
+            const {setupLayout}=await import('./layout.js');
+            setupLayout(project.layout,layout=>post('layout',{layout}),notify);
+        }
         listShots();
         const observer=new ResizeObserver(resize);
         for(const el of [viewer,$('timeline'),$('map')])observer.observe(el);

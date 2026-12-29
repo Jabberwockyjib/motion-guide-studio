@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {bake, valid} from '../camera/path.mjs';
+import {bake, curve, valid} from '../camera/path.mjs';
 
 const base = Array.from({length: 13}, (_, f) =>
   [f < 6 ? 5 + f : -90 + f, 3, 8, 2, 1, 0, 36 + f, f - 2]);
@@ -40,6 +40,44 @@ test('smoothstep eases in and out and lands precisely on absolute keys', () => {
   assert.deepEqual(path.slice(0, 5), [0, 5, 16, 27, 32].map((d, f) => shifted(f, d)));
   const precise = [0.00000000001, ...base[10].slice(1)];
   assert.deepEqual(bake(base, {keys: {10: precise}})[10], precise);
+});
+
+test('timing graphs and baked poses agree on every curve', () => {
+  const quarter = {linear: .25, smooth: .15625, gentle: .203125,
+    smoother: .103515625, 'ease-in': .0625, 'ease-out': .4375};
+  const keys = {0: base[0], 4: shifted(4, 32)};
+  for (const [ease, expected] of Object.entries(quarter)) {
+    assert.equal(curve(ease, 0), 0);
+    assert.equal(curve(ease, .25), expected);
+    assert.equal(curve(ease, 1), 1);
+    assert.deepEqual(bake(base, {keys, ease})[1], shifted(1, 32 * expected));
+    assert.deepEqual(bake(base, {keys, segments: {0: ease}})[1], shifted(1, 32 * expected));
+  }
+  assert.equal(curve(undefined, .25), quarter.smooth);
+});
+
+test('segment timing starts at its own key and falls back to the shot curve', () => {
+  const keys = {12: shifted(12, 96), 8: shifted(8, 64), 4: shifted(4, 32), 0: base[0]};
+  const segments = {0: 'ease-in', 8: 'ease-out'};
+  const path = bake(base, {keys, segments});
+  for (const [f, key] of Object.entries(keys)) assert.deepEqual(path[f], key);
+  assert.deepEqual(path[1], shifted(1, 2));
+  assert.deepEqual(path[5], shifted(5, 37));
+  assert.deepEqual(path[9], shifted(9, 78));
+  assert.deepEqual(bake(base, {keys, ease: 'linear', segments})[5], shifted(5, 40));
+});
+
+test('unknown timing and segments without two bounding keys are rejected', () => {
+  const keys = {0: base[0], 4: base[4]};
+  for (const ease of ['bogus', 'constructor', '__proto__', null, 0, ['linear']]) {
+    assert.throws(() => curve(ease, .5));
+    assert.throws(() => bake(base, {keys: {}, ease}));
+    assert.throws(() => bake(base, {keys, segments: {0: ease}}));
+  }
+  for (const segments of [null, [], true, 'linear', {1: 'linear'}, {4: 'linear'}, {'00': 'linear'}])
+    assert.throws(() => bake(base, {keys, segments}));
+  assert.throws(() => bake(base, {keys: {}, segments: {0: 'smooth'}}));
+  assert.throws(() => bake(base, {keys, segment: {0: 'smooth'}}));
 });
 
 test('guard all components and reject degenerate aims', () => {

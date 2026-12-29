@@ -20,6 +20,7 @@ import mac_guide
 UI = guide.root / "camera"
 BRIDGE = UI / "bridge.cpp"
 LOCAL = guide.root / "camera-studio.local.json"
+PANELS = {"rail", "picture", "transport", "pathPanel", "inspector"}
 DEFAULT = "coast" if (guide.films / "coast/film.cpp").exists() else "starter"
 
 
@@ -27,7 +28,7 @@ def settings():
     return json.loads(LOCAL.read_text(encoding="utf-8")) if LOCAL.is_file() else {}
 ASSETS = {"": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
           **{name: (name, "text/javascript") for name in
-             ["preview.js", "studio.js", "path.mjs", "map.js"]}}
+             ["preview.js", "studio.js", "path.mjs", "map.js", "layout.js"]}}
 
 
 def build_bridge(name, backend):
@@ -58,20 +59,47 @@ def valid(pose):
     return math.hypot(x, z) >= max(1e-6, 1e-10 * math.hypot(x, y, z))
 
 
+def smooth(t):
+    return t * t * (3 - 2 * t)
+
+
+CURVES = {
+    "smooth": smooth,
+    "linear": lambda t: t,
+    "gentle": lambda t: (t + smooth(t)) / 2,
+    "smoother": lambda t: t * t * t * (t * (t * 6 - 15) + 10),
+    "ease-in": lambda t: t * t,
+    "ease-out": lambda t: t * (2 - t),
+}
+
+
+def timing(name):
+    if not isinstance(name, str) or name not in CURVES:
+        raise ValueError("Unknown camera timing curve.")
+    return CURVES[name]
+
+
 def bake(base, edit):
     """Mirror path.mjs. Animate corrections so procedural moves survive between keys."""
-    if (not isinstance(edit, dict) or set(edit) != {"keys", "ease"} or
-            edit["ease"] not in ("smooth", "linear") or not isinstance(edit["keys"], dict)):
-        raise ValueError("Expected camera keys and a timing curve.")
+    if (not isinstance(edit, dict) or not set(edit) <= {"keys", "ease", "segments"} or
+            not isinstance(edit.get("keys"), dict) or not isinstance(edit.get("segments", {}), dict)):
+        raise ValueError("Expected camera keys and optional timing curves.")
     keys = edit["keys"]
+    fallback = timing(edit.get("ease", "smooth"))
     indices = []
     for k, pose in keys.items():
-        if not re.fullmatch("0|[1-9][0-9]{0,7}", k) or int(k) >= len(base) or not valid(pose):
+        if (not isinstance(k, str) or not re.fullmatch("0|[1-9][0-9]{0,7}", k)
+                or int(k) >= len(base) or not valid(pose)):
             raise ValueError(f"Invalid camera key at frame {k}. Check the lens and aim.")
         indices.append(int(k))
+    indices.sort()
+    segments = {}
+    for k, name in edit.get("segments", {}).items():
+        if k not in keys or int(k) == indices[-1]:
+            raise ValueError("Each timing segment must start at a keyframe with another key after it.")
+        segments[int(k)] = timing(name)
     if not keys:
         return base
-    indices.sort()
     out = []
     j = 0
     for i, row in enumerate(base):
@@ -80,8 +108,7 @@ def bake(base, edit):
         a = indices[j]
         b = indices[j + 1] if i >= a and j + 1 < len(indices) else a
         t = (i - a) / (b - a) if b != a else 0
-        if edit["ease"] == "smooth":
-            t = t * t * (3 - 2 * t)
+        t = segments.get(a, fallback)(t)
         if i == a:
             pose = keys[str(i)]
         else:
@@ -100,11 +127,41 @@ def json_bytes(data):
     return (json.dumps(data, indent=2, allow_nan=False) + "\n").encode()
 
 
+def atomic_write(path, raw):
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        pending = Path(tmp) / path.name
+        pending.write_bytes(raw)
+        pending.replace(path)
+
+
+def validate_layout(layout):
+    """A reset or a binary split tree containing each studio panel once."""
+    if layout is None:
+        return
+    remaining = PANELS.copy()
+
+    def visit(node, depth):
+        if isinstance(node, str) and node in remaining:
+            remaining.remove(node)
+            return
+        if (depth >= len(PANELS) - 1 or not isinstance(node, dict)
+                or set(node) != {"axis", "ratio", "a", "b"} or node["axis"] not in ("x", "y")
+                or type(node["ratio"]) not in (int, float) or not 0 < node["ratio"] < 1):
+            raise ValueError("Invalid panel or split in the studio layout.")
+        visit(node["a"], depth + 1)
+        visit(node["b"], depth + 1)
+
+    visit(layout, 0)
+    if remaining:
+        raise ValueError("The studio layout is missing panels.")
+
+
 class Project:
-    def __init__(self, name, renderer="auto", plan=None):
+    def __init__(self, name, renderer="auto", plan=None, layout_path=None):
         self.name = name
         self.renderer = renderer
         self.plan = plan or guide.namecheck(name) / "camera-path.json"
+        self.layout_path = layout_path or guide.cache / "studio-layout.json"
         try:
             self.target, self.meta = build_bridge(name, "cpu" if renderer == "cpu" else "metal")
         except RuntimeError as error:
@@ -176,11 +233,23 @@ class Project:
         with self.lock:
             if revision != self.read()[1]:
                 raise ValueError("The saved path changed in another window. Reload before saving.")
-            with tempfile.TemporaryDirectory(dir=self.plan.parent) as tmp:
-                pending = Path(tmp) / self.plan.name
-                pending.write_bytes(raw)
-                pending.replace(self.plan)
+            atomic_write(self.plan, raw)
         return {"revision": hashlib.sha256(raw).hexdigest()}
+
+    def layout(self):
+        try:
+            layout = json.loads(self.layout_path.read_bytes())
+            validate_layout(layout)
+            return layout
+        except (OSError, ValueError, RecursionError):
+            return None
+
+    def save_layout(self, layout):
+        validate_layout(layout)
+        with self.lock:
+            self.layout_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(self.layout_path, json_bytes(layout))
+        return {"ok": True}
 
     def export(self, edits, shot=None, destination=None):
         if shot is not None and str(shot) not in self.shots:
@@ -285,7 +354,7 @@ def handler_for(project, start):
                     return self.send(json_bytes(dict(film=project.name, fps=project.meta["fps"],
                         shots=list(project.shots.values()), selected=start, edits=edits, revision=revision,
                         title=project.preferences.get("title", project.name),
-                        cuts=project.preferences.get("cuts", {}),
+                        cuts=project.preferences.get("cuts", {}), layout=project.layout(),
                         plan=str(project.plan.relative_to(guide.root)))))
                 m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
                 if m:
@@ -307,6 +376,8 @@ def handler_for(project, start):
                 data = json.loads(self.rfile.read(n))
                 if url == "api/save":
                     return self.send(json_bytes(project.save(data["edits"], data["revision"])))
+                if url == "api/layout":
+                    return self.send(json_bytes(project.save_layout(data["layout"])))
                 if url == "api/render":
                     shot = data["shot"]
                     if shot is not None and type(shot) != int:
