@@ -250,7 +250,9 @@ export function setupLayout(saved,save,notify){
             finish(false);pick(null);menu(false);e.preventDefault();
         }else if(drag || (e.key===' '&&e.target.closest('.grip,#arrange')))e.stopPropagation();
     });
-    new ResizeObserver(refresh).observe(main);
+    // Switching to stacked panels changes the height of main itself. Apply
+    // that change outside the observer delivery that detected the new width.
+    new ResizeObserver(()=>requestAnimationFrame(refresh)).observe(main);
     new MutationObserver(refresh).observe(document.body,{attributes:true,attributeFilter:['class']});
     refresh();
 }

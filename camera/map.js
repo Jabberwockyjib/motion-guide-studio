@@ -138,7 +138,7 @@ export function pathMap(canvas, begin, change, end, seek) {
     }
     const dist=(e,pt)=>Math.hypot(e.offsetX-pt[0],e.offsetY-pt[1]);
     function hit(e){
-        if(!eye || input.original)return null;
+        if(!eye || input.original || input.readOnly)return null;
         if(dist(e,goal)<=14 && (dist(e,goal)<dist(e,eye) || e.shiftKey))return {j:3};
         if(dist(e,eye)<=15)return {j:0};
         return handles.find(h=>dist(e,h.point)<9);

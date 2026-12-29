@@ -12,6 +12,7 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
+from urllib.parse import unquote
 import webbrowser
 
 import guide
@@ -28,7 +29,9 @@ def settings():
     return json.loads(LOCAL.read_text(encoding="utf-8")) if LOCAL.is_file() else {}
 ASSETS = {"": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
           **{name: (name, "text/javascript") for name in
-             ["preview.js", "studio.js", "path.mjs", "map.js", "layout.js"]}}
+             ["preview.js", "studio.js", "path.mjs", "map.js", "layout.js",
+              "director.mjs", "sequence.mjs"]},
+          "director.css": ("director.css", "text/css"), "sequence.css": ("sequence.css", "text/css")}
 
 
 def build_bridge(name, backend):
@@ -285,6 +288,13 @@ class Project:
 
 
 def handler_for(project, start):
+    from studio_director import Director
+    from studio_sequence import MAX_UPLOAD, Sequence
+
+    director, sequence = Director(project), Sequence(project)
+    # A second tab must not start another provider request or a competing GPU export.
+    directing, rendering = threading.Lock(), threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -311,8 +321,7 @@ def handler_for(project, start):
             self.end_headers()
             self.wfile.write(body)
 
-        def movie(self, name):
-            path = project.outputs[name]
+        def movie(self, path):
             n = path.stat().st_size
             requested = self.headers.get("Range", "")
             m = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
@@ -354,6 +363,7 @@ def handler_for(project, start):
                     return self.send(json_bytes(dict(film=project.name, fps=project.meta["fps"],
                         shots=list(project.shots.values()), selected=start, edits=edits, revision=revision,
                         title=project.preferences.get("title", project.name),
+                        providers=director.providers(), sequence=True,
                         cuts=project.preferences.get("cuts", {}), layout=project.layout(),
                         plan=str(project.plan.relative_to(guide.root)))))
                 m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
@@ -365,24 +375,60 @@ def handler_for(project, start):
                         return self.send(image, "image/jpeg", 200 if image else 204)
                     project.check_frame(int(m[2]))
                     return self.send(project.run("--mesh", m[2]), "application/octet-stream")
+                if url == "api/sequence":
+                    return self.send(json_bytes(sequence.read()))
+                if re.fullmatch(r"media/[0-9a-f]{32}", url):
+                    return self.movie(sequence.media_path(url[6:]))
                 if url.startswith("movies/") and url[7:] in project.outputs:
-                    return self.movie(url[7:])
+                    return self.movie(project.outputs[url[7:]])
             elif self.command == "POST":
                 n = int(self.headers.get("Content-Length", 0))
-                if (self.headers.get_content_type() != "application/json" or
-                        self.headers.get("Origin") != "http://" + host or not 0 < n <= 4_000_000):
+                if self.headers.get("Origin") != "http://" + host or self.headers.get("Transfer-Encoding"):
+                    self.close_connection = True
+                    return self.send(b"", code=403)
+                if url == "api/sequence/import":
+                    self.close_connection = True
+                    if self.headers.get_content_type() != "application/octet-stream" or not 0 < n <= MAX_UPLOAD:
+                        return self.send(json_bytes({"error": "Choose a nonempty video up to 512 MiB."}), code=400)
+                    name = unquote(self.headers.get("X-Filename", ""))
+                    return self.send(json_bytes(sequence.upload(self.rfile, n, name)))
+                if self.headers.get_content_type() != "application/json" or not 0 < n <= 4_000_000:
                     self.close_connection = True
                     return self.send(b"", code=403)
                 data = json.loads(self.rfile.read(n))
+                if not isinstance(data, dict):
+                    raise ValueError("Expected a JSON object.")
+                if url == "api/director/brief":
+                    return self.send(json_bytes(director.brief(data)))
+                if url == "api/director/import":
+                    return self.send(json_bytes(director.import_reply(data)))
+                if url == "api/director":
+                    if not directing.acquire(blocking=False):
+                        raise ValueError("A camera request is already in progress. Please wait for it to finish.")
+                    try:
+                        reply = director.suggest(data)
+                    finally:
+                        directing.release()
+                    return self.send(json_bytes(reply))
+                if url == "api/sequence/save":
+                    return self.send(json_bytes(sequence.save(data["clips"], data["revision"])))
                 if url == "api/save":
                     return self.send(json_bytes(project.save(data["edits"], data["revision"])))
                 if url == "api/layout":
                     return self.send(json_bytes(project.save_layout(data["layout"])))
-                if url == "api/render":
-                    shot = data["shot"]
-                    if shot is not None and type(shot) != int:
-                        raise ValueError("Choose one shot or the full film.")
-                    path = project.export(data["edits"], shot)
+                if url in ("api/render", "api/sequence/render"):
+                    if not rendering.acquire(blocking=False):
+                        raise ValueError("A render is already in progress. Wait for it to finish before exporting.")
+                    try:
+                        if url == "api/sequence/render":
+                            path = sequence.export(data["clips"], data["edits"])
+                        else:
+                            shot = data["shot"]
+                            if shot is not None and type(shot) != int:
+                                raise ValueError("Choose one shot or the full film.")
+                            path = project.export(data["edits"], shot)
+                    finally:
+                        rendering.release()
                     return self.send(json_bytes({"url": "/movies/" + path.name, "path": str(path)}))
             self.send(b"", code=404)
 
@@ -391,7 +437,8 @@ def handler_for(project, start):
                 self.dispatch()
             except (BrokenPipeError, ConnectionResetError):
                 pass
-            except (KeyError, TypeError, ValueError, OSError, RuntimeError, sp.SubprocessError) as e:
+            except (KeyError, TypeError, ValueError, OverflowError, OSError, RuntimeError, sp.SubprocessError) as e:
+                self.close_connection = True
                 self.send(json_bytes({"error": str(e)}), code=400)
 
         do_POST = do_GET

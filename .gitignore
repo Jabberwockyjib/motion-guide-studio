@@ -16,3 +16,4 @@ __pycache__/
 .DS_Store
 /camera-studio.local.json
 /films/*/camera-path.json
+/films/*/timeline.json

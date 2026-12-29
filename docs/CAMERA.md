@@ -2,6 +2,8 @@
 
 Camera Studio is an optional Mac editor for C++ Motion Guide. You can start with a camera move from a prompt, edit it by hand and render a new take. The original scene and the usual command line still work on their own.
 
+See [Co-Director and Sequence](EDITING.md) for AI camera proposals, video imports and timeline editing.
+
 ## Start
 
 Use the [Mac setup](SETUP.md#mac) for Python 3.9+, Xcode Command Line Tools, FFmpeg with libx264, and FFprobe. The browser needs WebGL 2. Only open trusted projects because the renderer compiles and executes the film's C++ code.
@@ -84,4 +86,4 @@ To customize the launcher, create `camera-studio.local.json` beside `camera_stud
 {"film":"coast","title":"Coast","shot":1,"cuts":{}}
 ```
 
-On macOS, run `python3 -B tests/camera_studio_test.py` for CPU integration tests. With Node 18 or later, run `node --test tests/camera_path.mjs tests/camera_layout.mjs` to check camera interpolation and panel layout. Node is optional for editing and rendering.
+On macOS, run `python3 -B -m unittest discover -s tests -p '*_test.py'` for CPU and local server integration tests. With Node 20 or later, run `node --test tests/*.mjs` to check camera interpolation, panel layout and timeline operations. Node is optional for editing and rendering.

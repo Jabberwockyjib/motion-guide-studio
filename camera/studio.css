@@ -14,6 +14,7 @@ button[aria-label]:not(#key){width:31px;padding:0}
 .mono,#status,#shotCount,small,.shot time{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:11px;color:var(--dim)}
 .grow{flex:1}
 header,.bar,.brand,.switch,.split,.param,.legend,#lenses{display:flex;align-items:center}
+#studioActions{display:contents}
 header{height:58px;padding:0 17px;gap:4px;background:#15181c;border-bottom:1px solid var(--line)}
 .brand{font-size:16px;color:white;font-weight:620;letter-spacing:-.45px;gap:10px}
 .brand svg{width:27px;height:27px;stroke:var(--accent);stroke-width:2}

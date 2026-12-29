@@ -1,0 +1,91 @@
+"""Local integration checks. Never invoke an external provider."""
+import http.client
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import camera_studio as studio
+
+
+class StudioRoutes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.project = Mock(name="test", plan=root / "camera-path.json", lock=threading.Lock(),
+                            signature=dict(film="test", version=1, source="rev"),
+                            shots={"1": dict(shot=1, name="Test", frames=12, first=0)},
+                            meta={"fps": 24}, preferences={}, outputs={})
+        self.project.name = "test"
+        self.project.path.return_value = [[i, 2, 10, i, 1, 0, 35, 0] for i in range(12)]
+        cache = patch.object(studio.guide, 'cache', root)
+        cache.start()
+        self.addCleanup(cache.stop)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), studio.handler_for(self.project, 1))
+        self.port = server.server_port
+        self.origin = "http://127.0.0.1:%d" % self.port
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, args=(.02,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+    def call(self, url, body=None, status=200, **headers):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        fields = {"Origin": self.origin, "Content-Type": "application/json", **headers}
+        if body is not None and not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        try:
+            connection.request("GET" if body is None else "POST", "/" + url, body, fields)
+            response = connection.getresponse()
+            raw = response.read()
+            self.assertEqual(response.status, status, raw[:250])
+            if status == 200:
+                return json.loads(raw)
+            return raw
+        finally:
+            connection.close()
+
+    def test_director_requests_are_same_origin_and_draft_only(self):
+        data = dict(shot=1, start=0, end=11, frame=6, edit=None, locked=[0, 11],
+                    provider="claude", prompt="Pull back")
+        reply = json.dumps(dict(summary="Pull back", keys=[dict(frame=6, dolly=1.2)]))
+        with patch("studio_director.run_model", return_value=reply) as runner:
+            self.call("api/director", data, 403, Origin="https://example.org")
+            self.assertIn("Pull back", self.call("api/director/brief", data)["prompt"])
+            manual = self.call("api/director/import", dict(data, reply=reply))
+            runner.assert_not_called()
+            generated = self.call("api/director", data)
+            self.assertEqual(generated, manual)
+            self.assertEqual(generated["edit"]["keys"]["6"][2], 12)
+            runner.assert_called_once()
+            self.project.save.assert_not_called()
+            self.project.export.assert_not_called()
+
+    def test_sequence_revision_and_private_media(self):
+        data = dict(clips=[dict(shot=1, start=2, end=8)], revision="")
+        self.call("api/sequence/save", data, 403, Origin="null")
+        self.assertEqual(self.call("api/sequence")["clips"], [])
+        saved = self.call("api/sequence/save", data)
+        self.call("api/sequence/save", data, 400)
+        self.assertEqual(self.call("api/sequence"), dict(data, media=[], revision=saved["revision"]))
+        media = self.project.plan.parent / "studio-sequences" / "test" / "24"
+        media.mkdir(parents=True)
+        asset = "b" * 32
+        (media / (asset + ".mp4")).write_bytes(b"123456789")
+        self.assertEqual(self.call("media/" + asset, status=206, Range="bytes=2-4"), b"345")
+        self.call("media/../camera-path.json", status=404)
+        self.call("api/sequence/import", b"invalid", 403, Origin="null")
+        self.call("api/sequence/import", b"invalid", 400,
+                  **{"X-Filename": "..%2Ftest.mp4", "Content-Type": "application/octet-stream"})
+        self.assertFalse(self.project.plan.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,24 +11,31 @@
   <button id="menu" aria-label="Show shots" title="Show shots" data-icon="menu"></button>
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m16 2 12 7v14l-12 7-12-7V9Z"/><path d="M4 9h16l8 14M4 23l8-14M16 30l-8-14M28 9l-8 14H4M16 2l8 14"/></svg>Camera Studio</div>
   <div id="film"></div>
+  <nav class="switch" id="workspaces" aria-label="Workspace" hidden>
+    <button id="cameraTab" data-icon="film" class="active" aria-pressed="true">Camera</button>
+    <button id="directorTab" data-icon="spark" aria-pressed="false">Co-Director</button>
+    <button id="sequenceTab" data-icon="sequence" aria-pressed="false">Sequence</button>
+  </nav>
   <span class="grow"></span>
-  <span id="status" role="status"></span>
-  <div id="arrange" hidden>
-    <button id="layoutButton" data-icon="layout" aria-expanded="false" aria-controls="layoutOptions">Layout</button>
-    <div id="layoutOptions" hidden>
-      <button id="sideBySide" data-icon="beside">Preview beside path</button>
-      <button id="resetLayout" data-icon="reset">Reset layout</button>
-      <p>Drag a panel header to an edge to dock it or to the center to swap. Drag dividers to resize.</p>
+  <div id="studioActions">
+    <span id="status" role="status"></span>
+    <div id="arrange" hidden>
+      <button id="layoutButton" data-icon="layout" aria-expanded="false" aria-controls="layoutOptions">Layout</button>
+      <div id="layoutOptions" hidden>
+        <button id="sideBySide" data-icon="beside">Preview beside path</button>
+        <button id="resetLayout" data-icon="reset">Reset layout</button>
+        <p>Drag a panel header to an edge to dock it or to the center to swap. Drag dividers to resize.</p>
+      </div>
     </div>
-  </div>
-  <button id="help" data-icon="help" title="Controls and shortcuts" aria-label="Controls and shortcuts"></button>
-  <button id="undo" data-icon="undo" title="Undo (⌘ Z)" aria-label="Undo"></button>
-  <button id="redo" data-icon="redo" title="Redo (⇧ ⌘ Z)" aria-label="Redo"></button>
-  <button id="save" data-icon="save" class="outlined" title="Save camera path (⌘ S)">Save path</button>
-  <div class="split">
-    <button id="render" data-icon="film">Render shot</button>
-    <button id="more" data-icon="down" aria-label="More render options" aria-expanded="false"></button>
-    <div id="options" hidden><button id="full" data-icon="reel">Render full guide</button></div>
+    <button id="help" data-icon="help" title="Controls and shortcuts" aria-label="Controls and shortcuts"></button>
+    <button id="undo" data-icon="undo" title="Undo (⌘ Z)" aria-label="Undo"></button>
+    <button id="redo" data-icon="redo" title="Redo (⇧ ⌘ Z)" aria-label="Redo"></button>
+    <button id="save" data-icon="save" class="outlined" title="Save camera path (⌘ S)">Save path</button>
+    <div class="split">
+      <button id="render" data-icon="film">Render shot</button>
+      <button id="more" data-icon="down" aria-label="More render options" aria-expanded="false"></button>
+      <div id="options" hidden><button id="full" data-icon="reel">Render full guide</button></div>
+    </div>
   </div>
 </header>
 <main>
@@ -50,6 +57,10 @@
           <canvas id="viewer" aria-label="Film camera preview"></canvas>
           <div id="thirds" hidden></div>
           <div id="badge" hidden>Original camera</div>
+        </div>
+        <div id="takeSwitch" class="switch" hidden>
+          <button id="takeMine" aria-pressed="false">A · Yours</button>
+          <button id="takeAI" aria-pressed="true">B · Proposal</button>
         </div>
         <span id="modeBadge" role="status" hidden></span>
         <div id="loading">Loading geometry…</div>
@@ -80,7 +91,60 @@
     </section>
   </section>
   <aside id="inspector">
-    <div class="bar"><h2>Camera</h2><span class="grow"></span><button id="reset" data-icon="reset" title="Remove all overrides from this shot">Reset shot</button></div>
+    <div class="bar"><h2 id="panelTitle">Camera</h2><span class="grow"></span><button id="reset" data-icon="reset" title="Remove all overrides from this shot">Reset shot</button></div>
+    <div id="director" hidden>
+      <section id="cameraContext">
+        <div class="dirLine">
+          <strong id="dirFrame"></strong><span class="grow"></span><span class="mono" id="dirLens"></span>
+        </div>
+        <div class="dirLine"><span class="dot"></span>Camera<span id="dirXYZ" class="mono"></span></div>
+        <div class="dirLine"><span class="dot gold"></span>Target<span id="dirAim" class="mono"></span></div>
+      </section>
+      <section id="review" hidden>
+        <div class="dirLine"><h3 id="takeName">Proposal</h3><span class="grow"></span><button id="playTake" data-icon="play">Play move</button></div>
+        <p id="takeNote"></p>
+        <div id="takeKeys"></div>
+        <div class="dirLine"><button id="reject" class="outlined">Discard</button><button id="accept" class="dirPrimary" data-icon="check">Apply move</button></div>
+        <p>Compare A and B in the preview with C. Apply adds one undoable edit.</p>
+      </section>
+      <div id="dirForm">
+        <section>
+          <label for="dirProvider">Assistant</label>
+          <select id="dirProvider">
+            <option value="claude">Claude Code</option>
+            <option value="codex">Codex CLI</option>
+            <option value="manual">Antigravity · Copy / paste</option>
+          </select>
+          <label for="direction">Camera direction</label>
+          <textarea id="direction" rows="4" maxlength="1500" placeholder="Move in close, then pull back to reveal the landscape."></textarea>
+          <div id="ideas"><button>Push in</button><button>Arc</button><button>Reveal</button></div>
+        </section>
+        <section>
+          <div class="dirLine"><h3>Frame range</h3><span class="grow"></span><button id="allFrames">Full shot</button></div>
+          <div id="dirRange">
+            <label>In<input type="number" min="0" step="1" id="dirIn"><button id="setIn" data-icon="markIn" title="Set in to playhead" aria-label="Set in to playhead"></button></label>
+            <label>Out<input type="number" min="0" step="1" id="dirOut"><button id="setOut" data-icon="markOut" title="Set out to playhead" aria-label="Set out to playhead"></button></label>
+          </div>
+          <div class="dirLine"><h3>Locked frames</h3><span class="grow"></span><button id="lockKeys">Lock keys</button></div>
+          <div id="locks"></div>
+          <button id="lockFrame" data-icon="lock" class="outlined">Lock current frame</button>
+          <p>Keep these poses fixed while the assistant works between them.</p>
+        </section>
+      </div>
+      <section id="handoff" hidden>
+        <label for="brief">Brief for Antigravity</label>
+        <textarea id="brief" rows="3" readonly></textarea>
+        <button id="copyBrief" data-icon="copy" class="outlined">Copy brief</button>
+        <label for="reply">Paste the JSON reply</label>
+        <textarea id="reply" rows="4" maxlength="65536" spellcheck="false"></textarea>
+        <button id="backToBrief">Edit brief</button>
+      </section>
+      <section id="dirFooter" hidden>
+        <p id="dirError" role="alert" hidden></p>
+        <button id="suggest" data-icon="spark" class="dirPrimary">Suggest move</button>
+        <p id="dirInfo" role="status"></p>
+      </section>
+    </div>
     <div id="controls">
       <section>
         <div id="modes" class="switch">
@@ -122,6 +186,7 @@
     </div>
   </aside>
 </main>
+<section id="cutRoom" hidden aria-label="Sequence editor"></section>
 <div id="toast" role="status" hidden></div>
 <dialog id="tips">
   <form method="dialog"><button data-icon="close" aria-label="Close"></button></form>
@@ -131,6 +196,7 @@
   <p>Save path writes the edits for all shots to <code id="filename"></code>. Render shot exports a new silent MP4 with the current edits. Open the arrow beside it to export the full film.</p>
   <p>Drag a panel header onto another panel to swap them, or to its edge to dock there. Drag a divider to resize it. Use Layout → Reset layout to restore the starting view.</p>
   <p>Choose a shot timing curve under Interpolation. With two or more keys, use the frame range below it to change just that move.</p>
+  <p>Co-Director proposes camera moves. Lock frames to preserve their framing, compare the proposal with C and apply it to keep it. Sequence assembles shots and local clips on a separate timeline.</p>
   <dl><dt>O / P / D</dt><dd>Orbit / Pan / Dolly</dd><dt>Shift + drag</dt><dd>Pan temporarily</dd><dt>Space</dt><dd>Play or pause</dd><dt>← / →</dt><dd>Step one frame</dd><dt>K</dt><dd>Add or remove key</dd><dt>C / G / F</dt><dd>Original view / Grid / Expand</dd><dt>⌘ Z / ⇧ ⌘ Z</dt><dd>Undo / Redo</dd><dt>⌘ S</dt><dd>Save path</dd></dl>
 </dialog>
 <dialog id="result">

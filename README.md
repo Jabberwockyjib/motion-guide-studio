@@ -4,7 +4,7 @@ Block a scene in C++, dial in the camera by hand or with a coding assistant, and
 
 [![Camera Studio showing the lighthouse shot, timeline, camera path and framing controls](docs/assets/studio.png)](docs/CAMERA.md)
 
-[Download ZIP](https://github.com/Jabberwockyjib/motion-guide-studio/archive/refs/heads/main.zip) · [Install tools](docs/SETUP.md) · [Camera controls](docs/CAMERA.md) · [Directing in C++](docs/DIRECTING.md) · [Workflow](WORKFLOW.md)
+[Download ZIP](https://github.com/Jabberwockyjib/motion-guide-studio/archive/refs/heads/main.zip) · [Install tools](docs/SETUP.md) · [Camera controls](docs/CAMERA.md) · [Co-Director and Sequence](docs/EDITING.md) · [Directing in C++](docs/DIRECTING.md) · [Workflow](WORKFLOW.md)
 
 ## Mac quick start
 
@@ -22,6 +22,12 @@ You can also double-click **Camera Studio.command** in Finder. Keep Terminal ope
 **Try a move.** Select **Approach the cape**, scrub to the middle of the shot and drag the preview to orbit the lighthouse. Drag the cyan camera or gold target below the picture. Press Space to play and C to compare the original. **Save path** stores your changes separately. **Render shot** creates a new MP4. Its arrow menu exports the full guide.
 
 **Direct the shot.** Press **O** for Orbit, **P** for Pan or **D** for Dolly. Choose from six timing curves for the shot or one move between keys. Drag panel headers to rearrange the workspace and dividers to resize it. [Explore timing and layout controls](docs/CAMERA.md#time-a-move-between-keys).
+
+**Try a suggestion.** In [Co-Director](docs/EDITING.md#try-a-camera-proposal), lock the frames you like and describe a move. Compare it to your camera before applying. Claude Code and Codex CLI can generate suggestions directly. Antigravity uses a copy and paste brief. Direct requests send numeric camera context, the shot title and your direction to your provider and can use account credits.
+
+**Cut a sequence.** Switch to [Sequence](docs/EDITING.md#assemble-a-sequence) to combine film shots and local videos on one track. Trim, split, duplicate and reorder clips, then render the cut as a silent 1080p MP4.
+
+[![A three-shot edit in the Sequence workspace](docs/assets/sequence.png)](docs/EDITING.md#assemble-a-sequence)
 
 ## Choose how you work
 
@@ -84,7 +90,7 @@ On Windows substitute `python guide.py` for `python3 mac_guide.py`. Find the MP4
 
 ## Tests
 
-Mac users can run `python3 tests/starter.py --compare-metal` to compare the native renderers and `python3 tests/camera_studio_test.py` to test the optional editor bridge and MP4 export. Run `node --test tests/camera_path.mjs tests/camera_layout.mjs` with Node 18+ to test path interpolation and layout. On Windows use `python tests/starter.py`.
+Mac users can run `python3 tests/starter.py --compare-metal` to compare the native renderers and `python3 -B -m unittest discover -s tests -p '*_test.py'` to test the editor, provider validation, timeline and MP4 export. Run `node --test tests/*.mjs` with Node 20+ to test interpolation, panels and clip edits. On Windows use `python tests/starter.py`.
 
 ## Credits and license
 

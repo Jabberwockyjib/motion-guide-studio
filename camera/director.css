@@ -1,0 +1,112 @@
+/* Workspaces keep the same shot, playhead and unsaved camera edits. */
+#workspaces{flex:none;margin-left:16px;align-self:center}
+#workspaces button{flex:0 0 auto;height:28px;gap:6px;padding:0 12px;font-size:12px}
+#workspaces button.active{color:var(--accent);background:#20373f;opacity:1}
+#workspaces svg{width:15px;height:15px}
+#workspaces #directorTab svg,#directorTab.active,.directing #panelTitle{color:#c8b1ff}
+#workspaces #directorTab.active,#takeSwitch .active{background:#362f4c;color:#ddceff}
+.cutting #menu{display:none}
+.cutting #toast{bottom:auto;top:65px;pointer-events:none}
+#director{--purple:#c8b1ff;--dirPad:clamp(12px,5.2cqw,22px);flex:1;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#434958 transparent;container-type:inline-size}
+#director section{padding:13px var(--dirPad);border-bottom:1px solid var(--line)}
+#director #cameraContext{padding-top:12px;background:linear-gradient(110deg,#272438,#1d2027)}
+#director p{font-size:12px;color:#aeb6c4;line-height:1.48;overflow-wrap:anywhere}
+#director h3,#director strong,#director label{color:#eceff6;font-size:12px;font-weight:550}
+#director #dirFrame{font-size:12px;color:#dfd3ff}
+#director #dirLens{font-size:10px}
+.dirLine,#dirRange,#dirRange label,#locks,#takeKeys,#ideas{display:flex;align-items:center;gap:6px;min-width:0}
+#cameraContext .dirLine{font-size:11px;color:var(--dim);gap:0}
+#cameraContext .dirLine+.dirLine{margin-top:8px}
+#cameraContext .mono{font-size:11px;white-space:pre-wrap;color:var(--text);margin-left:auto;text-align:right}
+#director .dot{width:6px;height:6px;flex-shrink:0}
+#director select,#director textarea,#dirRange label{border:1px solid #393f49;border-radius:6px;background:#22262d}
+#director select,#director textarea{display:block;width:100%;margin-top:7px;font:inherit;color:var(--ink)}
+#director textarea{padding:10px;resize:vertical;min-height:74px;line-height:1.45;background:#12151a}
+#director textarea::placeholder{color:#91a0b4}
+#director :focus-visible{outline-color:var(--purple)}
+#director select{padding:0 8px;margin-bottom:15px;font-size:12px}
+#director button{font-size:12px}
+#ideas,#locks,#takeKeys{gap:5px;flex-wrap:wrap;margin-top:8px}
+#ideas button,#locks button,#takeKeys button{font-size:11px;height:25px;color:#bec6d3;background:#282d35;border-radius:5px}
+#ideas button:hover,#takeKeys button:hover{color:white;background:#42375d}
+#locks button,#takeKeys button{font:11px var(--mono);color:var(--gold);background:#39312b;white-space:pre}
+#director #locks button{width:auto;padding:0 8px}
+#locks button:hover{background:#4c3c30}
+#locks:empty{margin:0}
+#dirRange{margin:6px 0 12px}
+#dirRange label{display:flex;flex:1;gap:3px;padding:0 2px 0 8px;height:32px}
+#dirRange input{font:12px var(--mono);text-align:right;flex:1;width:30px;background:none;border:none;color:white;padding:0;appearance:textfield}
+#dirRange input::-webkit-inner-spin-button{appearance:none}
+#director .dirLine button:not(.outlined,.dirPrimary),#director #backToBrief{height:24px;font-size:11px;color:var(--purple);padding:0 4px}
+#director #dirRange button{flex:none;color:var(--dim);height:24px;width:24px}
+#director button svg{width:15px;height:15px}
+#director #lockFrame,#copyBrief{width:100%;margin:10px 0 7px;font-size:12px}
+#director #dirFooter{border:none}
+#director #dirInfo{font-size:11px;margin-top:9px}
+#director #dirError{color:#ffc395;margin-bottom:12px}
+#director .dirPrimary{background:var(--purple);height:34px;width:100%;color:#201632;font-weight:600}
+#director .dirPrimary:hover{background:#e0d3ff}
+#director .dirPrimary.waiting{opacity:.7}
+#director .waiting svg{animation:dir-spin 2.6s linear infinite}
+@keyframes dir-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#director .waiting svg{animation:none}}
+#review .dirLine{gap:8px}
+#review #accept{flex:1}
+#review #reject{height:34px;padding:0 12px}
+#director #takeNote{font-size:13px;color:#e6e4f1;margin:10px 0;line-height:1.55}
+#director #review p:last-child{margin-top:10px}
+#takeKeys{margin-bottom:18px}
+#takeKeys button{color:#dbccff;background:#362f4c}
+#takeSwitch{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:#11141bf2;box-shadow:0 4px 12px #0006;border-color:#69707f8c}
+#takeSwitch button{height:28px;padding:0 12px}
+#monitor:has(#takeSwitch:not([hidden])) #viewer{cursor:default}
+#takeSwitch #takeMine.active{background:#23434d;color:var(--accent)}
+#handoff #copyBrief{margin-bottom:17px}
+#handoff #backToBrief{margin-top:8px}
+#handoff #brief,#handoff #reply{font:11px/1.4 var(--mono)}
+@container (max-width:268px){
+    #cameraContext .mono{font-size:10px}
+    #director #dirLens{font-size:9px}
+    #dirRange label{padding-left:5px}
+    #dirRange input{font-size:11px}
+    #director .dirLine button{padding:0 4px}
+}
+@media(max-width:1260px){
+    header:has(#workspaces:not([hidden])) #status{display:none}
+    #workspaces{margin-left:8px}
+    #workspaces button{padding:0 8px}
+}
+@media(max-width:1120px){
+    header:has(#workspaces:not([hidden])) .brand{font-size:0;gap:0}
+    #workspaces button{padding:0 8px}
+}
+@media(max-width:955px){
+    header:has(#workspaces:not([hidden])) #film{display:none}
+    #workspaces{margin-left:1px}
+    #workspaces button{gap:4px}
+    #workspaces button svg{display:none}
+}
+@media(max-width:780px){
+    header:has(#workspaces:not([hidden])) .brand,#studioActions #help{display:none}
+    #workspaces button{padding:0 7px;font-size:11px}
+    #studioActions #save,#studioActions #render{font-size:0;gap:0;padding:0 8px}
+    #studioActions #save svg,#studioActions #render svg{display:block}
+}
+@media(max-width:740px){
+    .directing #stage{height:calc(141px + 56.25vw);grid-template-rows:minmax(0,1fr) 98px}
+    .directing #pathPanel{display:none}
+    #director{--dirPad:16px}
+    #director #dirForm{display:grid;grid-template-columns:1fr 1fr}
+    #director #dirFooter{max-width:500px}
+}
+@media(max-width:520px){
+    #director #dirForm{display:block}
+    #workspaces button{padding:0 4px;font-size:10px}
+    #studioActions #undo,#studioActions #redo{width:24px}
+    #studioActions #save,#studioActions #render{margin:0;padding:0 5px}
+    #studioActions #more{width:21px}
+    #studioActions .split{margin-left:1px}
+    header{overflow-x:auto;scrollbar-width:none;padding:0 4px}
+    #options{position:fixed;top:47px;right:8px}
+    header button{flex-shrink:0}
+}
