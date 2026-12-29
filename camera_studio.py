@@ -1,0 +1,369 @@
+"""Inspect and optionally keyframe a local C++ Motion Guide film on macOS."""
+import argparse
+from datetime import datetime
+from functools import lru_cache
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import webbrowser
+
+import guide
+import mac_guide
+
+UI = guide.root / "camera"
+BRIDGE = UI / "bridge.cpp"
+LOCAL = guide.root / "camera-studio.local.json"
+DEFAULT = "coast" if (guide.films / "coast/film.cpp").exists() else "starter"
+
+
+def settings():
+    return json.loads(LOCAL.read_text(encoding="utf-8")) if LOCAL.is_file() else {}
+ASSETS = {"": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
+          **{name: (name, "text/javascript") for name in
+             ["preview.js", "studio.js", "path.mjs", "map.js"]}}
+
+
+def build_bridge(name, backend):
+    """Reuse the original renderer and shader, with a separate camera-aware entry point."""
+    program, meta = mac_guide.build(name, backend)
+    home = program.parent
+    target = home / (program.name + "-camera-" + guide.digest(BRIDGE)[:16])
+    if not target.is_file():
+        compiler, _ = mac_guide.compiler()
+        libraries = ["-framework", "CoreGraphics", "-framework", "Foundation",
+                     "-framework", "Metal"] if backend == "metal" else []
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            output = Path(tmp) / target.name
+            sp.run([*compiler, *mac_guide.FLAGS, '-DCAMERA_FILM="film.cpp"',
+                    "-I", guide.namecheck(name), BRIDGE, home / (backend + ".o"),
+                    *libraries, "-o", output], check=True)
+            output.replace(target)
+    meta.update(film_exe_sha256=guide.digest(target), camera_bridge=guide.digest(BRIDGE))
+    return target, meta
+
+
+def valid(pose):
+    if (not isinstance(pose, list) or len(pose) != 8 or
+            any(type(x) not in (float, int) or not abs(x) <= 1e7 for x in pose) or
+            not 0 < pose[6] <= 10000):
+        return False
+    x, y, z = (pose[i] - pose[i + 3] for i in range(3))
+    return math.hypot(x, z) >= max(1e-6, 1e-10 * math.hypot(x, y, z))
+
+
+def bake(base, edit):
+    """Mirror path.mjs. Animate corrections so procedural moves survive between keys."""
+    if (not isinstance(edit, dict) or set(edit) != {"keys", "ease"} or
+            edit["ease"] not in ("smooth", "linear") or not isinstance(edit["keys"], dict)):
+        raise ValueError("Expected camera keys and a timing curve.")
+    keys = edit["keys"]
+    indices = []
+    for k, pose in keys.items():
+        if not re.fullmatch("0|[1-9][0-9]{0,7}", k) or int(k) >= len(base) or not valid(pose):
+            raise ValueError(f"Invalid camera key at frame {k}. Check the lens and aim.")
+        indices.append(int(k))
+    if not keys:
+        return base
+    indices.sort()
+    out = []
+    j = 0
+    for i, row in enumerate(base):
+        while j + 1 < len(indices) and indices[j + 1] <= i:
+            j += 1
+        a = indices[j]
+        b = indices[j + 1] if i >= a and j + 1 < len(indices) else a
+        t = (i - a) / (b - a) if b != a else 0
+        if edit["ease"] == "smooth":
+            t = t * t * (3 - 2 * t)
+        if i == a:
+            pose = keys[str(i)]
+        else:
+            pose = []
+            for n in range(8):
+                left = keys[str(a)][n] - base[a][n]
+                right = keys[str(b)][n] - base[b][n]
+                pose.append(row[n] + (left + (right - left) * t))
+        if not valid(pose):
+            raise ValueError(f"Invalid camera at frame {i}. Check the lens and aim.")
+        out.append(pose)
+    return out
+
+
+def json_bytes(data):
+    return (json.dumps(data, indent=2, allow_nan=False) + "\n").encode()
+
+
+class Project:
+    def __init__(self, name, renderer="auto", plan=None):
+        self.name = name
+        self.renderer = renderer
+        self.plan = plan or guide.namecheck(name) / "camera-path.json"
+        try:
+            self.target, self.meta = build_bridge(name, "cpu" if renderer == "cpu" else "metal")
+        except RuntimeError as error:
+            if renderer != "auto" or "Metal unavailable:" not in str(error):
+                raise
+            self.target, self.meta = build_bridge(name, "cpu")
+        local = settings()
+        self.preferences = local if local.get("film") == name else {}
+        self.shots = {str(s["shot"]): s for s in self.meta["shots"]}
+        self.signature = dict(version=1, film=name, source=self.meta["film_source"])
+        self.lock = threading.Lock()
+        self.outputs = {}
+
+    def check_source(self):
+        folder = guide.namecheck(self.name)
+        sources = [p for p in folder.rglob("*") if p.is_file()
+                   and p.suffix.lower() in (".cpp", ".h", ".hpp", ".inc", ".inl", ".hxx")]
+        source = guide.key([*sources, guide.engine / "scene.hpp", guide.engine / "film.hpp"])
+        if source != self.signature["source"]:
+            raise ValueError("Film source changed. Restart Camera Studio to load the new motion.")
+
+    def run(self, *args):
+        result = sp.run([self.target, *map(str, args)], cwd=self.target.parent,
+                        capture_output=True, timeout=90)
+        if result.returncode:
+            raise ValueError(result.stderr.decode(errors="replace")[:300] or "Scene sampling failed.")
+        return result.stdout
+
+    @lru_cache(maxsize=48)
+    def path(self, shot):
+        if shot not in self.shots:
+            raise ValueError("Unknown shot.")
+        rows = [list(map(float, line.split())) for line in self.run("--path", shot).splitlines()]
+        if len(rows) != self.shots[shot]["frames"] or not all(valid(p) for p in rows):
+            raise ValueError("Unable to sample a valid camera path for this shot.")
+        return rows
+
+    def check_frame(self, frame):
+        if type(frame) != int or not 0 <= frame < self.meta["film_frames"]:
+            raise ValueError("Frame outside film.")
+
+    def read(self):
+        if not self.plan.exists():
+            return {}, ""
+        raw = self.plan.read_bytes()
+        data = json.loads(raw)
+        if not isinstance(data, dict) or any(data.get(k) != v for k, v in self.signature.items()):
+            raise ValueError(f"Camera file belongs to another source revision. Preserve or rename {self.plan} and reopen.")
+        edits = data.get("shots")
+        self.table(edits)
+        return edits, hashlib.sha256(raw).hexdigest()
+
+    def table(self, edits):
+        if not isinstance(edits, dict) or not edits.keys() <= self.shots.keys():
+            raise ValueError("Camera plan contains unknown shots.")
+        rows = []
+        for k in sorted(edits, key=int):
+            base = self.path(k)
+            first = self.shots[k]["first"]
+            for i, pose in enumerate(bake(base, edits[k])):
+                if pose != base[i]:
+                    rows.append(" ".join(map(str, [first + i, *pose])) + "\n")
+        return "".join(rows)
+
+    def save(self, edits, revision):
+        self.check_source()
+        self.table(edits)
+        raw = json_bytes(dict(self.signature, shots=edits))
+        with self.lock:
+            if revision != self.read()[1]:
+                raise ValueError("The saved path changed in another window. Reload before saving.")
+            with tempfile.TemporaryDirectory(dir=self.plan.parent) as tmp:
+                pending = Path(tmp) / self.plan.name
+                pending.write_bytes(raw)
+                pending.replace(self.plan)
+        return {"revision": hashlib.sha256(raw).hexdigest()}
+
+    def export(self, edits, shot=None, destination=None):
+        if shot is not None and str(shot) not in self.shots:
+            raise ValueError("Unknown shot.")
+        self.check_source()
+        table = self.table(edits)
+        stem = ("shot-%02d" % shot if shot else "film") + datetime.now().strftime("-%Y%m%d-%H%M%S-%f")
+        output = destination or guide.out / self.name / "camera-takes" / (stem + ".mp4")
+        snapshot = dict(self.signature, shots=edits)
+        with tempfile.TemporaryDirectory(dir=guide.cache) as tmp:
+            path = Path(tmp) / "overrides.txt"
+            path.write_text(table)
+            def render(target, meta):
+                return guide.render(self.name, shot=shot, destination=output, camera_table=path,
+                                    builder=lambda _: (target, dict(meta, camera_plan=snapshot)))
+            try:
+                render(self.target, self.meta)
+            except RuntimeError as e:
+                if self.renderer != "auto" or "Metal unavailable:" not in str(e):
+                    raise
+                target, meta = build_bridge(self.name, "cpu")
+                if meta["film_source"] != self.signature["source"]:
+                    raise ValueError("Film changed. Restart Camera Studio.")
+                render(target, meta)
+        self.outputs[output.name] = output
+        return output
+
+    def still(self, shot):
+        if shot not in self.shots:
+            raise ValueError("Unknown shot.")
+        poster = guide.out / self.name / "stills" / ("%02d.jpg" % int(shot))
+        return poster.read_bytes() if poster.is_file() and not poster.is_symlink() else b""
+
+
+def handler_for(project, start):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def handle(self):
+            # A browser can close idle keep-alive sockets between mesh requests.
+            try:
+                super().handle()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, fmt, *args):
+            if args and len(args) >= 2 and str(args[1]) not in ("200", "204", "206", "304"):
+                super().log_message(fmt, *args)
+
+        def send(self, body, mime="application/json", code=200, extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def movie(self, name):
+            path = project.outputs[name]
+            n = path.stat().st_size
+            requested = self.headers.get("Range", "")
+            m = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
+            first = int(m[1]) if m else 0
+            last = min(int(m[2]), n - 1) if m and m[2] else n - 1
+            if first > last:
+                return self.send(b"", code=416, extra={"Content-Range": f"bytes */{n}"})
+            self.send_response(206 if m else 200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            if m:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{n}")
+            self.send_header("Content-Length", str(last - first + 1))
+            self.end_headers()
+            with path.open("rb") as stream:
+                stream.seek(first)
+                left = last + 1 - first
+                while left:
+                    data = stream.read(min(left, 256 * 1024))
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    left -= len(data)
+
+        def dispatch(self):
+            host = "127.0.0.1:%d" % self.server.server_port
+            if (self.headers.get("Host") != host or
+                    self.headers.get("Origin") not in (None, "http://" + host) or
+                    self.headers.get("Sec-Fetch-Site") not in (None, "none", "same-origin")):
+                self.close_connection = True
+                return self.send(b"", code=403)
+            url = self.path.split("?")[0].lstrip("/")
+            if self.command == "GET":
+                if url in ASSETS:
+                    file, mime = ASSETS[url]
+                    return self.send((UI / file).read_bytes(), mime)
+                if url == "api/project":
+                    edits, revision = project.read()
+                    return self.send(json_bytes(dict(film=project.name, fps=project.meta["fps"],
+                        shots=list(project.shots.values()), selected=start, edits=edits, revision=revision,
+                        title=project.preferences.get("title", project.name),
+                        cuts=project.preferences.get("cuts", {}),
+                        plan=str(project.plan.relative_to(guide.root)))))
+                m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
+                if m:
+                    if m[1] == "path":
+                        return self.send(json_bytes(project.path(m[2])))
+                    if m[1] == "still":
+                        image = project.still(m[2])
+                        return self.send(image, "image/jpeg", 200 if image else 204)
+                    project.check_frame(int(m[2]))
+                    return self.send(project.run("--mesh", m[2]), "application/octet-stream")
+                if url.startswith("movies/") and url[7:] in project.outputs:
+                    return self.movie(url[7:])
+            elif self.command == "POST":
+                n = int(self.headers.get("Content-Length", 0))
+                if (self.headers.get_content_type() != "application/json" or
+                        self.headers.get("Origin") != "http://" + host or not 0 < n <= 4_000_000):
+                    self.close_connection = True
+                    return self.send(b"", code=403)
+                data = json.loads(self.rfile.read(n))
+                if url == "api/save":
+                    return self.send(json_bytes(project.save(data["edits"], data["revision"])))
+                if url == "api/render":
+                    shot = data["shot"]
+                    if shot is not None and type(shot) != int:
+                        raise ValueError("Choose one shot or the full film.")
+                    path = project.export(data["edits"], shot)
+                    return self.send(json_bytes({"url": "/movies/" + path.name, "path": str(path)}))
+            self.send(b"", code=404)
+
+        def do_GET(self):
+            try:
+                self.dispatch()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except (KeyError, TypeError, ValueError, OSError, RuntimeError, sp.SubprocessError) as e:
+                self.send(json_bytes({"error": str(e)}), code=400)
+
+        do_POST = do_GET
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("film", nargs="?", default=settings().get("film", DEFAULT))
+    parser.add_argument("--shot", type=int, help="Open or render this shot (1-based)")
+    parser.add_argument("--port", type=int, default=0, help="Loopback port (default chooses a free port)")
+    parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--renderer", choices=("auto", "cpu", "metal"), default="auto")
+    parser.add_argument("--render", action="store_true", help="Export saved edits without opening the editor")
+    parser.add_argument("--out", type=Path, help="New MP4 filename for --render")
+    args = parser.parse_args()
+    if args.out and not args.render:
+        parser.error("--out requires --render")
+    project = Project(args.film, args.renderer)
+    if args.shot is not None and str(args.shot) not in project.shots:
+        parser.error("Shot outside film")
+    if args.render:
+        edits, revision = project.read()
+        if not revision:
+            parser.error("Save a camera path in Camera Studio first.")
+        project.export(edits, args.shot, args.out)
+        return
+    start = args.shot or project.preferences.get("shot", 1)
+    if type(start) != int or str(start) not in project.shots:
+        parser.error("Choose an existing shot in camera-studio.local.json")
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(project, start)) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"Camera Studio  •  {url}\nKeep this window open. Press Control-C to stop.", flush=True)
+        if not args.no_open:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError, sp.SubprocessError) as error:
+        sys.exit(str(error))

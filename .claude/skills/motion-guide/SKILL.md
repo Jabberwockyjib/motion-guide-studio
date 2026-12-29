@@ -1,0 +1,13 @@
+---
+name: motion-guide
+description: Create, preview or render a local C++ motion guide from a shot list, or open the optional manual camera editor on Mac. Use for scene timing, framing, camera moves and silent guide MP4s.
+---
+
+# Motion guide
+
+Work from the repository root. Read AGENTS.md for the platform commands. Apply the user's requested scope. A shot-list request can end with the timed list.
+
+- **Open an existing move.** List films with the platform launcher and `--list`. Inspect shots with `<film> --info`. On a Mac, use `python3 camera_studio.py <film> --shot N` for hands-on editing. Keep the process alive and give the user its loopback URL. If the user asks for a scripted move, work in C++ without opening the editor.
+- **Build a new sequence.** Map the brief to whole frames, normally at 24 fps. Include subject motion, lens, camera position, target and reveal per shot. Scaffold a unique lowercase name with `--new`. Follow docs/DIRECTING.md to implement the stages. Check the total with `--info`.
+- **Render.** Use the platform launcher with `<film> --shot N` for one shot or `<film>` for the full guide. To apply saved manual edits use `python3 camera_studio.py <film> --render` on a Mac, adding `--shot N` for a single shot. Preserve existing takes. If a saved camera plan no longer matches the source, explain the conflict instead of silently dropping edits.
+- **Review.** Check the output JSON for frame count, fps and renderer. Inspect frames near the requested move or cut. Return the local MP4, timing and replay command. Keep appearance references separate from the motion guide. Publishing or paid generation requires user direction.

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera Studio · Motion Guide</title>
+<link rel="stylesheet" href="studio.css">
+<script type="module" src="studio.js"></script>
+</head>
+<body>
+<header>
+  <button id="menu" aria-label="Show shots" title="Show shots" data-icon="menu"></button>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m16 2 12 7v14l-12 7-12-7V9Z"/><path d="M4 9h16l8 14M4 23l8-14M16 30l-8-14M28 9l-8 14H4M16 2l8 14"/></svg>Camera Studio</div>
+  <div id="film"></div>
+  <span class="grow"></span>
+  <span id="status" role="status"></span>
+  <button id="help" data-icon="help" title="Controls and shortcuts" aria-label="Controls and shortcuts"></button>
+  <button id="undo" data-icon="undo" title="Undo (⌘ Z)" aria-label="Undo"></button>
+  <button id="redo" data-icon="redo" title="Redo (⇧ ⌘ Z)" aria-label="Redo"></button>
+  <button id="save" data-icon="save" class="outlined" title="Save camera path (⌘ S)">Save path</button>
+  <div class="split">
+    <button id="render" data-icon="film">Render shot</button>
+    <button id="more" data-icon="down" aria-label="More render options" aria-expanded="false"></button>
+    <div id="options" hidden><button id="full" data-icon="reel">Render full guide</button></div>
+  </div>
+</header>
+<main>
+  <aside id="rail">
+    <div class="bar"><h2>Shots</h2><span class="grow"></span><span id="shotCount"></span><button id="closeRail" data-icon="close" aria-label="Close shots"></button></div>
+    <nav aria-label="Film shots" id="shots"></nav>
+  </aside>
+  <section id="stage">
+    <div class="bar shotBar">
+      <span id="number" class="mono"></span><h1 id="title">Loading film…</h1>
+      <span class="grow"></span>
+      <button id="compare" data-icon="compare" aria-pressed="false" title="Toggle the original C++ camera (C)">Original</button>
+      <button id="grid" data-icon="grid" aria-pressed="false" aria-label="Rule of thirds grid" title="Rule of thirds (G)"></button>
+      <button id="expand" data-icon="expand" title="Expand preview (F)" aria-label="Expand preview"></button>
+    </div>
+    <div id="monitor">
+      <div id="gate">
+        <canvas id="viewer" aria-label="Film camera preview"></canvas>
+        <div id="thirds" hidden></div>
+        <div id="badge" hidden>Original camera</div>
+      </div>
+      <div id="loading">Loading geometry…</div>
+    </div>
+    <div id="transport">
+      <div class="bar">
+        <span id="clock" class="mono"></span><span class="grow"></span>
+        <button id="backKey" data-icon="prevKey" aria-label="Previous keyframe" title="Previous keyframe"></button>
+        <button id="prev" data-icon="prev" aria-label="Previous frame" title="Previous frame (←)"></button>
+        <button id="play" data-icon="play" aria-label="Play" title="Play or pause (Space)"></button>
+        <button id="next" data-icon="next" aria-label="Next frame" title="Next frame (→)"></button>
+        <button id="nextKey" data-icon="nextKey" aria-label="Next keyframe" title="Next keyframe"></button>
+        <span class="grow"></span><span id="frames" class="mono"></span>
+      </div>
+      <canvas id="timeline" tabindex="0" role="slider" aria-label="Shot frame" aria-valuemin="0"></canvas>
+    </div>
+    <section id="pathPanel">
+      <div class="bar">
+        <h2>Camera path</h2>
+        <div class="legend"><span>Camera</span><span>Target</span></div>
+        <span class="grow"></span>
+        <div class="switch" id="planes"><button data-plane="top">Top</button><button data-plane="side" class="active">Side</button><button data-plane="front">Front</button></div>
+        <button id="fit" data-icon="fit" aria-label="Fit path to view" title="Fit path to view"></button>
+      </div>
+      <canvas id="map" aria-label="Path editor. Drag the camera or target, drag the background to pan and scroll to zoom."></canvas>
+      <div class="mapnote">Drag camera or target <b>·</b> Scroll to zoom</div>
+    </section>
+  </section>
+  <aside id="inspector">
+    <div class="bar"><h2>Camera</h2><span class="grow"></span><button id="reset" data-icon="reset" title="Remove all overrides from this shot">Reset shot</button></div>
+    <div id="controls">
+      <section>
+        <div id="modes" class="switch">
+          <button data-mode="orbit" class="active" data-icon="orbit">Orbit</button>
+          <button data-mode="pan" data-icon="pan">Pan</button>
+          <button data-mode="dolly" data-icon="dolly">Dolly</button>
+        </div>
+        <p id="hint">Drag the preview to orbit. Scroll to dolly.</p>
+      </section>
+      <section id="transform">
+        <h3><span class="dot"></span>Position <small>m</small></h3>
+        <div class="coords" id="eye"></div>
+        <h3><span class="dot gold"></span>Look at <small>m</small></h3>
+        <div class="coords" id="target"></div>
+      </section>
+      <section id="optics">
+        <div class="param"><label for="lens">Focal length</label><span class="field"><input aria-label="Focal length in mm" type="number" step="1" min="1" max="10000" id="mm"><small>mm</small></span></div>
+        <input type="range" id="lens" min="8" max="150" step=".1">
+        <div id="lenses"><button>18</button><button>24</button><button>35</button><button>50</button><button>85</button></div>
+        <div class="param"><label for="roll">Roll</label><span class="field"><input aria-label="Roll in degrees" type="number" step=".1" id="deg"><small>°</small></span></div>
+        <input type="range" id="roll" min="-180" max="180" step=".1">
+      </section>
+      <section id="motion">
+        <div class="param"><label for="ease">Interpolation</label><select id="ease"><option value="smooth">Smooth</option><option value="linear">Linear</option></select></div>
+        <div class="param"><h3>Keyframes</h3><span id="keyCount" class="mono"></span></div>
+        <button id="key" class="outlined" data-icon="addKey">Add keyframe</button>
+        <div id="keylist"></div>
+        <p>Adjusting a control adds a keyframe. Start and end frames are anchored automatically.</p>
+      </section>
+    </div>
+  </aside>
+</main>
+<div id="toast" role="status" hidden></div>
+<dialog id="tips">
+  <form method="dialog"><button data-icon="close" aria-label="Close"></button></form>
+  <h1>Direct a camera move</h1>
+  <p>Choose a shot and scrub to a frame. Drag in the preview to orbit, pan or dolly. In the path view, drag the blue camera or gold target. Change planes to edit height or depth.</p>
+  <p>Camera changes are offsets from the C++ move. Adjust a second frame to shape the transition. Click a diamond to revisit a key. Reset shot restores its original camera.</p>
+  <p>Save path writes the edits for all shots to <code id="filename"></code>. Render shot exports a new silent MP4 with the current edits. Open the arrow beside it to export the full film.</p>
+  <dl><dt>Space</dt><dd>Play or pause</dd><dt>← / →</dt><dd>Step one frame</dd><dt>K</dt><dd>Add or remove key</dd><dt>C / G / F</dt><dd>Original view / Grid / Expand</dd><dt>⌘ Z / ⇧ ⌘ Z</dt><dd>Undo / Redo</dd><dt>⌘ S</dt><dd>Save path</dd></dl>
+</dialog>
+<dialog id="result">
+  <form method="dialog"><button data-icon="close" aria-label="Close"></button></form>
+  <h1>Local camera take</h1><video controls playsinline></video>
+  <a id="file" target="_blank" rel="noopener"></a>
+</dialog>
+</body>
+</html>
