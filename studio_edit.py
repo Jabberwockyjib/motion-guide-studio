@@ -18,7 +18,8 @@ All times are integer frames. A clip starts at timeline frame at and lasts
 end-start frames. The source range includes start and excludes end. Changes
 never ripple. Leave gaps if needed but do not overlap clips on the same track.
 Video layers stack in listed order, last on top. Sound plays on audio tracks only.
-S sources are silent film shots. M sources are imports already used in this cut.
+S sources are silent shots of the current film. L sources are silent shots of
+other linked films. M sources are imports. Use only the listed source aliases.
 Allowed operations (examples; omit unchanged optional fields):
 {"op":"clip","track":"v1","index":1,"at":48,"to":"v2","start":4,"end":52,"opacity":0.9,"transition":"dissolve","duration":8}
 {"op":"clip","track":"a1","index":0,"gain":0.6,"fadeIn":6,"fadeOut":12}
@@ -94,7 +95,7 @@ class Proposal:
         self.sequence = sequence
         self.master = data.get("master")
         self.tracks = deepcopy(data.get("tracks"))
-        sequence.validate_timeline(self.tracks, self.master, self.media)
+        films = sequence.validate_timeline(self.tracks, self.master, self.media)
         self.by_id = {t["id"]: t for t in self.tracks}
         self.originals = {(t["id"], i): c for t in self.tracks for i, c in enumerate(t["clips"])}
         # Only refer to sources with local aliases. Strip filenames, paths, IDs,
@@ -103,7 +104,16 @@ class Proposal:
         self.details = {"S" + s: dict(frames=v["frames"], kind="video", audio=False)
                         for s, v in project.shots.items()}
         self.aliases = {}
+        self.linked = {}
         for clip in self.originals.values():
+            if "film" in clip:
+                ref = (clip["film"], clip["source"], clip["shot"])
+                if ref not in self.linked:
+                    shot = films[clip["film"]].shots[str(clip["shot"])]
+                    alias = self.linked[ref] = "L" + str(len(self.linked) + 1)
+                    self.sources[alias] = {k: clip[k] for k in ("film", "source", "shot")}
+                    self.details[alias] = dict(frames=shot["frames"], kind="video", audio=False)
+                continue
             uid = clip.get("media")
             if uid and uid not in self.aliases:
                 alias = self.aliases[uid] = "M" + str(len(self.aliases) + 1)
@@ -125,8 +135,14 @@ class Proposal:
                 view.update(gain=t["gain"], pan=t["pan"])
             view["clips"] = []
             for i, clip in enumerate(t["clips"]):
-                ref = self.aliases[clip["media"]] if "media" in clip else "S" + str(clip["shot"])
-                settings = {k: v for k, v in clip.items() if k not in ("media", "shot")}
+                if "film" in clip:
+                    ref = self.linked[(clip["film"], clip["source"], clip["shot"])]
+                elif "media" in clip:
+                    ref = self.aliases[clip["media"]]
+                else:
+                    ref = "S" + str(clip["shot"])
+                settings = {k: clip[k] for k in ("at", "start", "end", "duration", "transition",
+                                                "gain", "fadeIn", "fadeOut", "opacity") if k in clip}
                 view["clips"].append(dict(settings, index=i, source=ref))
             tracks.append(view)
         context = dict(fps=self.fps, frame=frame, selection=dict(track=track, index=index),

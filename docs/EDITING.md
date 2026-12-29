@@ -32,6 +32,24 @@ Open **Sequence** for the timeline, or add `#sequence` to your local Studio URL.
 
 **Layout → Wide monitor** stacks Sources and Inspector. **Reset layout** restores the default. Studio remembers the arrangement in `.build/sequence-layout.json`, separately from Camera. A narrow window keeps its own arrangement in `.build/sequence-compact.json`. Scroll to reach lower panels on a small screen.
 
+### Edit cameras across C++ films
+
+![A timeline made entirely of live shots from Alpine and Coast, with the Edit camera button in Inspector](assets/live-films.png)
+
+A **live C++ shot** points to a film, shot number and source range. Studio samples the scene geometry and draws it with the current camera in the monitor. **Video files** are optional fixed recordings. A single cut can use live shots, recordings or both. Export renders the live angles locally and composites them with the other tracks.
+
+Try this with the included films on a Mac.
+
+1. Run `python3 camera_studio.py coast --sequence`. Under **Sources**, click **Link C++ film**, select **alpine** and click **Link film**. This builds and runs local C++ code. Link only films you trust.
+2. Click **+** next to **Alpine pass**. Change the source filter to **coast** and add **Alongside the sail**. **All** shows every loaded film and imported file. **Add all shots** follows the current film filter.
+3. Park the playhead on the picture you want to change. Click the camera icon on that clip, double-click the clip, or select it and choose **Edit camera** in Inspector. Camera opens the original shot at the matching frame, including its In trim. The camera button also works in source preview. For a locked track, unlock it before using the shortcut.
+4. Adjust the camera or keyframes. Use the film picker above the preview to switch among loaded films in Camera and Co-Director. Each has its own camera path, undo history and Co-Director locks. A dot marks films with unsaved camera edits.
+5. Use **Back to cut** or the **Sequence** tab. The program monitor and export use your current edits immediately. **Save path** in Camera saves the active film's camera settings. **Save sequence** saves the cut in the film you launched. Save each changed film's path to keep its adjustments after a restart.
+
+Repeated uses of the same shot share its camera path. For two independent live angles, define separate shots in the C++ film. An imported render can also preserve an earlier angle. Camera adjustments are stored in each film's `camera-path.json`. To change geometry or animation, edit the C++ source in your code editor.
+
+**Adding a film.** Put each project in `films/<name>/film.cpp` in this checkout. See [Directing in C++](DIRECTING.md). Direct links require the same frame rate as the timeline. A different-rate video import is conformed on your Mac. The timeline records the source revision for each linked clip and reopens the films it uses. On a new Mac, use **Link C++ film** to reconnect trusted revisions. If the C++ source changes, keep the old revision available for saved cuts or start a new cut from the revised source. Studio checks revisions before saving or exporting.
+
 ### Build a cut
 
 1. Choose a shot or imported file in **Sources**. Scrub and press **I** at the first frame to include, then **O** at the last. Use **Timeline** to return to the program monitor.

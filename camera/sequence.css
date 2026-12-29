@@ -174,3 +174,36 @@
     .cutting #seqActions button[aria-label]{width:25px;padding:0}
 }
 @media(max-width:354px){.cutting #seqActions button[aria-label]{width:22px}}
+
+/* Live C++ sources stay distinct from fixed camera takes in the media bin. */
+#seqLibrary{display:flex;flex-wrap:wrap;gap:6px;padding:8px 9px 0;flex:none}
+#seqLibrary>*{font-size:12px;height:28px;flex:1 1 90px;min-width:0}
+#cutRoom #seqLink,#cutRoom #seqCamera{color:var(--accent);background:#203840;border:1px solid #365f6b}
+#cutRoom #seqLink:hover,#cutRoom #seqCamera:hover{background:#294c57}
+#seqLibrary #seqLink{flex:1 0 115px}
+.seq-film-name{display:block;color:#95d9ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:10px var(--mono);margin-bottom:3px}
+.seq-source .seq-pick:has(.seq-film-name) small{margin-top:3px}
+#seqOwner{color:#9ec4cf;overflow-wrap:anywhere;line-height:1.5}
+.seq-duration{display:flex;align-items:center;gap:5px;justify-content:space-between}
+.seq-duration small{line-height:1.4}
+#cutRoom #seqReset{font-size:11px;height:25px;padding:0 4px}
+#cutRoom #seqCamera{padding:0 7px;font-size:12px;height:27px}
+#seqFilms{width:min(420px,94vw)}
+#seqFilms label,#seqFilms>div{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+#seqChoice{flex:1}
+#seqLinkNote{color:var(--dim);margin-top:12px;overflow-wrap:anywhere}
+#seqConnect{background:var(--accent);color:#102933;font-weight:600}
+@media(max-width:771px){
+    #seqLibrary{padding:4px 7px}
+    #seqLibrary>*{height:26px}
+}
+#seqOwner.dirty{color:var(--gold)}
+#cutRoom .seq-clip button.seq-direct[aria-label]{
+    position:absolute;z-index:1;right:10px;top:5px;cursor:pointer;width:23px;height:21px;
+    background:#152533ed;color:#ade9fa;border:1px solid #749cb1;border-radius:5px
+}
+#cutRoom .seq-clip button.seq-direct:hover{color:#12242b;background:var(--accent)}
+#cutRoom .seq-direct svg{width:14px;height:14px}
+.seq-live:has(.seq-direct) div{margin-right:35px}
+#seqTrack .seq-strip{z-index:2}
+#seqTrack #seqRuler{z-index:3}

@@ -180,3 +180,19 @@ test('track, clip and duration limits accept their exact boundary',()=>{
     insert(tracks[1],shot(0,0,1));
     assert.throws(()=>bounds(tracks,24),/500 clips/);
 });
+
+test('linked clips keep their film and revision through trims, splits and moves',()=>{
+    const tracks=[],v1=newTrack(tracks,'video'),v2=newTrack(tracks,'video');
+    const link={film:'coast',shot:1,source:'a'.repeat(64)};
+    const src={...link,name:'View',frames:20,first:48};
+    assert.equal(keyOf(src),'coast:1');
+    assert.equal(keyOf({shot:1}),1);
+    assert.equal(keyOf({id:'asset'}),'asset');
+    assert.deepEqual(range(src),{...link,start:0,end:20});
+    insert(v1,{...range(src),at:0});
+    retime(v1,0,2,16,true);
+    split(v1,0,6);
+    move(v1,1,v2,8);
+    assert.deepEqual(v1.clips,[{...link,at:0,start:2,end:8}]);
+    assert.deepEqual(v2.clips,[{...link,at:8,start:8,end:16}]);
+});

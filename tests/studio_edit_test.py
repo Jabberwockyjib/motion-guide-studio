@@ -69,6 +69,38 @@ class EditTest(unittest.TestCase):
         self.assertEqual(sound["clips"][0]["fadeOut"], 12)
         self.assertEqual(original, json.dumps(self.data))
 
+    def test_linked_shots_are_anonymous_and_cannot_load_other_films(self):
+        films = {}
+        refs = []
+        for i, (name, frames) in enumerate((("private-coast", 150), ("private-bridge", 36))):
+            digest = ("ab"[i]) * 64
+            film = Mock(shots={"1": {"name": "Secret title", "frames": frames}},
+                        signature={"source": digest}, meta={"fps": 24})
+            film.name = name
+            films[name] = film
+            refs.append(dict(shot=1, film=name, source=digest))
+        library = self.sequence.library = Mock()
+        library.resolve.side_effect = lambda name, _: films[name]
+        self.data["tracks"][1]["clips"] = [dict(ref, at=i*8, start=0, end=8)
+                                          for i, ref in enumerate([*refs, refs[0]])]
+        brief = self.director.brief(self.data)["prompt"]
+        for secret in ("private", "Secret title", "a"*64, "b"*64, self.uid):
+            self.assertNotIn(secret, brief)
+        context = json.loads(brief.splitlines()[-1])
+        self.assertEqual([s["source"] for s in context["tracks"][1]["clips"]], ["L1", "L2", "L1"])
+        self.assertEqual(context["tracks"][2]["clips"][0]["source"], "M1")
+        self.assertEqual([context["sources"][key]["frames"] for key in ("S1", "L1", "L2")], [120, 150, 36])
+        add = dict(op="add", source="L1", at=32, start=124, end=150, track="v2")
+        split = dict(op="split", track="v2", index=0, frame=3)
+        clips = self.manual(add, split)["tracks"][1]["clips"]
+        self.assertEqual(clips[-1], dict(refs[0], at=32, start=124, end=150))
+        self.assertEqual(clips[1], dict(refs[0], at=3, start=3, end=8))
+        for invalid in [dict(add, source="L2"), dict(add, source="L3"),
+                        dict(add, film="other"), dict(add, source="other")]:
+            with self.assertRaises(ValueError):
+                self.manual(invalid)
+        self.assertEqual({c.args[0] for c in library.resolve.call_args_list}, set(films))
+
     def test_original_indices_and_track_routing(self):
         first, second, sound = self.manual(
             dict(op="remove", track="v1", index=0),

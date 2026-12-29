@@ -17,6 +17,7 @@ import webbrowser
 
 import guide
 import mac_guide
+from studio_library import FilmLibrary, film_digest
 
 UI = guide.root / "camera"
 BRIDGE = UI / "bridge.cpp"
@@ -182,9 +183,7 @@ class Project:
 
     def check_source(self):
         folder = guide.namecheck(self.name)
-        sources = [p for p in folder.rglob("*") if p.is_file()
-                   and p.suffix.lower() in (".cpp", ".h", ".hpp", ".inc", ".inl", ".hxx")]
-        source = guide.key([*sources, guide.engine / "scene.hpp", guide.engine / "film.hpp"])
+        source = film_digest(folder)
         if source != self.signature["source"]:
             raise ValueError("Film source changed. Restart Camera Studio to load the new motion.")
 
@@ -296,12 +295,21 @@ class Project:
         return poster.read_bytes() if poster.is_file() and not poster.is_symlink() else b""
 
 
+def camera_info(project, start=1):
+    edits, revision = project.read()
+    return dict(film=project.name, source=project.signature["source"], fps=project.meta["fps"],
+                shots=list(project.shots.values()), selected=start, edits=edits, revision=revision,
+                title=project.preferences.get("title", project.name),
+                cuts=project.preferences.get("cuts", {}), plan=str(project.plan.relative_to(guide.root)))
+
+
 def handler_for(project, start):
     from studio_director import Director
     from studio_edit import EditDirector
     from studio_sequence import MAX_UPLOAD, Sequence
 
-    director, sequence = Director(project), Sequence(project)
+    library = FilmLibrary(project, Project)
+    director, sequence = Director(project), Sequence(project, library=library)
     editor = EditDirector(project, sequence)
     # A second tab must not start another provider request or a competing GPU export.
     directing, rendering = threading.Lock(), threading.Lock()
@@ -366,31 +374,39 @@ def handler_for(project, start):
                 self.close_connection = True
                 return self.send(b"", code=403)
             url = self.path.split("?")[0].lstrip("/")
+            # Linked projects expose camera operations only. Their own timelines,
+            # media bins and layouts stay independent of the current sequence.
+            linked = re.fullmatch(r"api/films/([a-z0-9_-]{1,50})/((?:mesh|path|still)/[0-9]+|"
+                                  r"save|render|director(?:/brief|/import)?)", url)
+            camera = library.get(linked[1]) if linked else project
+            if linked:
+                url = "api/" + linked[2]
             if self.command == "GET":
                 if url in ASSETS:
                     file, mime = ASSETS[url]
                     return self.send((UI / file).read_bytes(), mime)
                 if url == "api/project":
-                    edits, revision = project.read()
-                    return self.send(json_bytes(dict(film=project.name, fps=project.meta["fps"],
-                        shots=list(project.shots.values()), selected=start, edits=edits, revision=revision,
-                        title=project.preferences.get("title", project.name),
-                        providers=director.providers(), sequence=True, multitrack=True,
+                    return self.send(json_bytes(dict(camera_info(project, start),
+                        providers=director.providers(), sequence=True, multitrack=True, library=True,
                         sequenceLayout=project.layout(sequence=True),
                         sequenceCompact=project.layout(sequence=True, compact=True),
-                        cuts=project.preferences.get("cuts", {}), layout=project.layout(),
-                        plan=str(project.plan.relative_to(guide.root)))))
+                        layout=project.layout())))
+                if url == "api/films":
+                    return self.send(json_bytes({"films": library.names()}))
                 m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
                 if m:
                     if m[1] == "path":
-                        return self.send(json_bytes(project.path(m[2])))
+                        return self.send(json_bytes(camera.path(m[2])))
                     if m[1] == "still":
-                        image = project.still(m[2])
+                        image = camera.still(m[2])
                         return self.send(image, "image/jpeg", 200 if image else 204)
-                    project.check_frame(int(m[2]))
-                    return self.send(project.run("--mesh", m[2]), "application/octet-stream")
+                    camera.check_frame(int(m[2]))
+                    return self.send(camera.run("--mesh", m[2]), "application/octet-stream")
                 if url == "api/timeline":
-                    return self.send(json_bytes(sequence.read_timeline()))
+                    result = sequence.read_timeline()
+                    names = sorted({c["film"] for t in result["tracks"] for c in t["clips"] if "film" in c})
+                    result["films"] = [camera_info(library.get(name)) for name in names]
+                    return self.send(json_bytes(result))
                 if re.fullmatch(r"audio/[0-9a-f]{32}", url):
                     return self.movie(sequence.audio_path(url[6:]))
                 if url == "api/sequence":
@@ -416,6 +432,8 @@ def handler_for(project, start):
                 data = json.loads(self.rfile.read(n))
                 if not isinstance(data, dict):
                     raise ValueError("Expected a JSON object.")
+                if url == "api/films/link":
+                    return self.send(json_bytes(camera_info(library.link(data["film"]))))
                 if url == "api/timeline/save":
                     return self.send(json_bytes(sequence.save_timeline(data["tracks"], data["master"], data["revision"])))
                 if url == "api/timeline/layout":
@@ -427,22 +445,23 @@ def handler_for(project, start):
                     return self.send(json_bytes(editor.brief(data)))
                 if url == "api/edit/import":
                     return self.send(json_bytes(editor.import_reply(data)))
+                camera_director = Director(camera) if linked else director
                 if url == "api/director/brief":
-                    return self.send(json_bytes(director.brief(data)))
+                    return self.send(json_bytes(camera_director.brief(data)))
                 if url == "api/director/import":
-                    return self.send(json_bytes(director.import_reply(data)))
+                    return self.send(json_bytes(camera_director.import_reply(data)))
                 if url in ("api/director", "api/edit"):
                     if not directing.acquire(blocking=False):
                         raise ValueError("A Co-Director request is already in progress. Please wait for it to finish.")
                     try:
-                        reply = (editor if url == "api/edit" else director).suggest(data)
+                        reply = (editor if url == "api/edit" else camera_director).suggest(data)
                     finally:
                         directing.release()
                     return self.send(json_bytes(reply))
                 if url == "api/sequence/save":
                     return self.send(json_bytes(sequence.save(data["clips"], data["revision"])))
                 if url == "api/save":
-                    return self.send(json_bytes(project.save(data["edits"], data["revision"])))
+                    return self.send(json_bytes(camera.save(data["edits"], data["revision"])))
                 if url == "api/layout":
                     return self.send(json_bytes(project.save_layout(data["layout"])))
                 if url in ("api/render", "api/sequence/render", "api/timeline/render"):
@@ -450,14 +469,17 @@ def handler_for(project, start):
                         raise ValueError("A render is already in progress. Wait for it to finish before exporting.")
                     try:
                         if url == "api/timeline/render":
-                            path = sequence.export_timeline(data["tracks"], data["master"], data["edits"])
+                            path = sequence.export_timeline(data["tracks"], data["master"], data["edits"],
+                                                            data.get("linkedEdits"))
                         elif url == "api/sequence/render":
                             path = sequence.export(data["clips"], data["edits"])
                         else:
                             shot = data["shot"]
                             if shot is not None and type(shot) != int:
                                 raise ValueError("Choose one shot or the full film.")
-                            path = project.export(data["edits"], shot)
+                            path = camera.export(data["edits"], shot)
+                            if linked:
+                                project.outputs[path.name] = path
                     finally:
                         rendering.release()
                     return self.send(json_bytes({"url": "/movies/" + path.name, "path": str(path)}))
@@ -480,12 +502,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("film", nargs="?", default=settings().get("film", DEFAULT))
     parser.add_argument("--shot", type=int, help="Open or render this shot (1-based)")
+    parser.add_argument("--sequence", action="store_true", help="Open the Sequence workspace")
     parser.add_argument("--port", type=int, default=0, help="Loopback port (default chooses a free port)")
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--renderer", choices=("auto", "cpu", "metal"), default="auto")
     parser.add_argument("--render", action="store_true", help="Export saved edits without opening the editor")
     parser.add_argument("--out", type=Path, help="New MP4 filename for --render")
     args = parser.parse_args()
+    if args.sequence and args.render:
+        parser.error("--sequence opens the editor and cannot be used with --render")
     if args.out and not args.render:
         parser.error("--out requires --render")
     project = Project(args.film, args.renderer)
@@ -502,6 +527,8 @@ def main():
         parser.error("Choose an existing shot in camera-studio.local.json")
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(project, start)) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
+        if args.sequence:
+            url += "#sequence"
         print(f"Camera Studio  •  {url}\nKeep this window open. Press Control-C to stop.", flush=True)
         if not args.no_open:
             webbrowser.open(url)

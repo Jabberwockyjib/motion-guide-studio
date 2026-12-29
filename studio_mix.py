@@ -52,6 +52,13 @@ def finish(clip):
     return clip["at"] + clip["end"] - clip["start"]
 
 
+def source_key(clip):
+    """Each live film numbers its shots from one. Media use opaque string IDs."""
+    if "film" in clip:
+        return clip["film"], clip["shot"]
+    return clip.get("shot", clip.get("media"))
+
+
 def active_tracks(tracks, kind):
     group = [track for track in tracks if track["kind"] == kind]
     solo = any(track["solo"] for track in group)
@@ -95,7 +102,7 @@ def video_span(layers, sources, fps, frame, count, output):
 
     def angle(clip, start):
         nonlocal index
-        path, frames = sources[clip.get("shot", clip.get("media"))]
+        path, frames = sources[source_key(clip)]
         # Continue the outgoing take into its unused handle; hold only at EOF.
         start = min(start, frames - 1)
         second, skip = divmod(start, fps)

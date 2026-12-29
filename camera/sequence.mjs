@@ -54,6 +54,7 @@ export function frameAt(cells,x){
 }
 
 const icons={
+    camera:'M3 5h12v14H3zM15 10l6-4v12l-6-4z',
     layout:'M3 4h18v16H3ZM9 4v16M9 14h12', sound:'M3 10v4m4-8v12m5-15v18m5-14v10m4-8v6',
     lock:'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
     spark:'M10 3c1.3 7 2.6 8.4 9 10-6.4 1.5-7.7 3-9 9-1.4-6-2.7-7.5-9-9 6.3-1.6 7.6-3 9-10ZM19 2v6m-3-3h6',
@@ -76,9 +77,20 @@ function control(id,symbol,label,show=false){
 }
 
 const template=`
+<dialog id="seqFilms" aria-labelledby="seqFilmsTitle">
+  <h1 id="seqFilmsTitle">Link a C++ film</h1>
+  <p>Choose a local film to add its live shots. Linking builds and runs its C++ code on this Mac.</p>
+  <label>Film <select id="seqChoice" aria-label="C++ film"></select></label>
+  <p id="seqLinkNote" role="status"></p>
+  <div><button id="seqCancel">Cancel</button><button id="seqConnect">Link film</button></div>
+</dialog>
 <section id="seqBin" class="seq-bin">
   <div class="bar seq-bar"><h2>Sources</h2><span class="grow"></span>${control('Import','import','Import',true)}
   <input id="seqFile" type="file" accept=".mov,.mp4,.m4v,.webm,.wav,.mp3,.m4a,.aac,.flac,.ogg,.aif,.aiff" multiple hidden></div>
+  <div id="seqLibrary">
+    <button id="seqLink" class="outlined">${icon('add')}Link C++ film</button>
+    <select id="seqFilter" aria-label="Filter sources" hidden><option value="">All</option></select>
+  </div>
   <div id="seqSources"></div>
   <div class="seq-bar"><button id="seqAll" class="outlined">${icon('add')}Add all shots</button></div>
 </section>
@@ -95,10 +107,11 @@ const template=`
       <span class="grow"></span><time id="seqTotal"></time></div>
 </section>
 <section id="seqInspector" class="seq-inspect">
-  <div class="bar seq-bar"><h2 id="seqInspect">Inspector</h2><span class="grow"></span><button id="seqReset">Full length</button></div>
+  <div class="bar seq-bar"><h2 id="seqInspect">Inspector</h2><span class="grow"></span><button id="seqCamera" hidden>${icon('camera')}Edit camera</button></div>
   <div class="seq-info">
    <div id="seqRange">
-    <strong id="seqName"></strong><small id="seqLength"></small>
+    <strong id="seqName"></strong><small id="seqOwner"></small>
+    <div class="seq-duration"><small id="seqLength"></small><button id="seqReset">Full length</button></div>
     <div class="seq-trims">
       <label for="seqIn">In</label><input type="number" min="0" step="1" id="seqIn">
       <button id="seqMarkIn" title="Set In at playhead (I)">Set In</button>
@@ -159,7 +172,8 @@ const element=(tag,cls,text)=>{
     return node;
 };
 
-export async function setupSequence({root,project,request,post,notify,getEdits,showResult}){
+export async function setupSequence({root,project,request,post,notify,getEdits,showResult,
+                                     registerFilm,editCamera,getLinkedEdits=()=>({}),getShotThumb,pathDirty=()=>false}){
     const [{createProgram},{setupEditChat},{setupLayout}]=await Promise.all([
         import('./program.mjs'),import('./edit_chat.mjs'),import('./layout.js')]);
     root.innerHTML=template;
@@ -171,7 +185,8 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
     let active=false,ready=false,opening=false,saving=false,rendering=false,warning='',revision='',saved='';
     let data={tracks:[],master:1},tid,index=-1,frame=0,watch=null,sourceFrame=0,zoom=1,px=1,gutter=0;
     let animation=0,gesture,review,chat,ripple=true,importing=false,returnPoint;
-    const monitor=createProgram({canvas:$('Canvas'),project,request,getEdits,notify});
+    const monitor=createProgram({canvas:$('Canvas'),project,request,getEdits,notify,
+        getLinkedEdits,getSource:clip=>sources.get(keyOf(clip))});
     const state=()=>review||audition||data;
     const current=()=>state().tracks.find(t=>t.id===tid);
     const selected=()=>current()?.clips[index];
@@ -313,6 +328,9 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         $('Render').querySelector('span').textContent=rendering?'Rendering…':'Render sequence';
         $('Undo').disabled=locked||!undo.length;$('Redo').disabled=locked||!redo.length;
         $('Import').disabled=locked||importing;
+        $('Link').disabled=importing||!!chat.busy()||!!review;
+        $('Camera').disabled=locked||rendering||!!(watch===null&&t?.locked);
+        for(const button of root.querySelectorAll('.seq-direct'))button.disabled=locked||rendering;
         for(const id of ['VideoTrack','AudioTrack','Master','All'])$(id).disabled=locked;
         for(const id of ['Copy','Delete'])$(id).disabled=disabled;
         $('Left').disabled=disabled||index<=0;$('Right').disabled=disabled||index>=t.clips.length-1;
@@ -337,7 +355,8 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         holder.innerHTML=icon('film');
         if(src.kind==='audio'){holder.innerHTML=icon('sound');return}
         if(src.shot){
-            const cell=document.querySelectorAll('#shots .thumb')[src.shot-1];
+            const cell=getShotThumb?getShotThumb(src.film||project.film,src.shot):
+                document.querySelectorAll('#shots .thumb')[src.shot-1];
             const read=()=>{
                 const img=cell?.querySelector('canvas,img');
                 if(img?.complete===false)img.addEventListener('load',()=>draw(img),{once:true});
@@ -357,7 +376,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         }
     }
     function addSource(src){
-        const key=src.shot??src.id;
+        const key=keyOf(src);
         if(sources.has(key))return;
         sources.set(key,src);marks.set(key,range(src));src.preview=onlySource(src);
         const row=document.createElement('div');row.className='seq-source';
@@ -365,13 +384,86 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         const pick=row.firstElementChild,plus=row.lastElementChild;
         poster(src,pick.firstElementChild);
         pick.querySelector('strong').textContent=src.name;
-        pick.querySelector('small').textContent=(src.shot?'Shot '+pad(src.shot):src.kind==='audio'?'Audio':src.audio?'Video + audio':'Video')+' · '+clock(src.frames);
-        pick.title='Preview '+src.name;
+        pick.querySelector('small').textContent=(src.shot?'C++ '+pad(src.shot):src.kind==='audio'?'Audio':src.audio?'Video + audio':'Video')+' · '+clock(src.frames);
+        if(src.shot){
+            pick.querySelector('div').prepend(element('span','seq-film-name',src.film||project.film));
+        }
+        pick.title='Preview '+(src.shot?(src.film||project.film)+' / ':'')+src.name;
         pick.onclick=()=>choose(key);
         plus.title='Add '+src.name+' to timeline';plus.setAttribute('aria-label',plus.title);
         plus.onclick=()=>append([marks.get(key)]);
         src.row=row;src.poster=pick.firstElementChild;$('Sources').append(row);
     }
+    const films=new Set([project.film]);
+    $('Library').hidden=!project.library;
+    $('Filter').add(new Option(project.film,project.film));
+    function attach(info){
+        if(films.has(info.film))return;
+        registerFilm(info);
+        films.add(info.film);
+        $('Filter').add(new Option(info.film,info.film));
+        $('Filter').hidden=false;
+        for(const shot of info.shots)addSource({...shot,film:info.film,source:info.source});
+    }
+    function visibleShots(){
+        return [...sources.values()].filter(src=>src.shot&&!src.row.hidden);
+    }
+    function filter(){
+        const name=$('Filter').value;
+        for(const s of sources.values())s.row.hidden=!!name&&(!s.shot||(s.film||project.film)!==name);
+        $('All').title='Append all visible C++ shots in order';
+        const n=visibleShots().length;
+        $('All').textContent=films.size>1?'Add '+n+' C++ shot'+(n===1?'':'s'):'Add all shots';
+        $('Sources').scrollTop=0;
+    }
+    $('Filter').onchange=filter;
+    $('Cancel').onclick=()=>$('Films').close();
+    $('Link').onclick=async()=>{
+        stop();
+        const field=$('Choice');
+        field.replaceChildren();$('Connect').disabled=true;
+        $('LinkNote').textContent='Looking for local films…';$('Films').showModal();
+        try{
+            const result=await request('films');
+            for(const name of result.films)if(!films.has(name))field.add(new Option(name,name));
+            field.disabled=$('Connect').disabled=!field.length;
+            $('LinkNote').textContent=field.length?
+                'Choose a trusted '+fps+' fps project from films/<name>/film.cpp.':
+                'No more films found. Add another films/<name>/film.cpp to this checkout.';
+        }catch(e){$('LinkNote').textContent=e.message}
+    };
+    $('Connect').onclick=async()=>{
+        const name=$('Choice').value;
+        if(!name)return;
+        $('Connect').disabled=$('Choice').disabled=$('Cancel').disabled=true;
+        $('Films').oncancel=e=>e.preventDefault();
+        $('LinkNote').textContent='Building '+name+' and loading its cameras…';
+        try{
+            const info=await post('films/link',{film:name});
+            attach(info);
+            $('Films').close();
+            if(warning){
+                // A copied timeline may need to reconnect local source revisions.
+                // Never replace an editable in-memory cut with a disk read.
+                ready=false;await open();
+            }
+            $('Filter').value=info.film;filter();
+            if(!warning)notify('Linked '+info.film+' · '+info.shots.length+' live C++ shot'+(info.shots.length===1?'':'s'));
+        }catch(e){$('LinkNote').textContent=e.message}
+        finally{
+            $('Films').oncancel=null;
+            $('Connect').disabled=$('Choice').disabled=$('Cancel').disabled=false;
+        }
+    };
+    function direct(){
+        if(frozen()||rendering||!editCamera||watch===null&&current().locked)return;
+        const c=watch===null?selected():marks.get(watch);
+        if(!c?.shot)return;
+        stop();
+        const local=watch!==null?sourceFrame:clamp(c.start+frame-c.at,c.start,c.end-1);
+        editCamera(c.film||project.film,c.shot,local);
+    }
+    $('Camera').onclick=direct;
     function choose(key){
         stop();watch=key;sourceFrame=marks.get(key).start;sync();
     }
@@ -465,6 +557,8 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         const t=current(),c=watch===null?selected():marks.get(watch),p=$('Properties'),bus=$('Channel');
         const locked=t.locked&&watch===null;
         $('Range').hidden=!c;$('Reset').hidden=!c;
+        $('Camera').hidden=!c?.shot||!editCamera;
+        $('Camera').title=c?.shot?'Open '+(c.film||project.film)+' · shot '+c.shot+' at the playhead':'';
         $('Add').hidden=$('AtHead').hidden=watch===null;
         $('Sound').hidden=watch===null||sources.get(watch)?.kind==='audio'||!sources.get(watch)?.audio;
         $('Inspect').textContent=watch===null?'Inspector':'Source range';
@@ -472,6 +566,11 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         if(c){
             const s=source(c);
             $('Name').textContent=s.name;
+            const film=c.film||project.film,unsaved=c.shot&&pathDirty(film);
+            const audio=(t.kind==='audio'&&watch===null)||s.kind==='audio';
+            $('Owner').textContent=c.shot?'Live C++ · '+film+' / '+pad(c.shot)+(unsaved?' · Path unsaved':''):
+                audio?'Audio file':'Video file · Fixed camera';
+            $('Owner').classList.toggle('dirty',!!unsaved);
             $('Length').textContent=length(c)+' frames · '+clock(length(c));
             $('In').value=c.start;$('Out').value=c.end-1;
             $('In').max=c.end-1;$('Out').min=c.start;$('Out').max=s.frames-1;
@@ -525,7 +624,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
     $('Add').onclick=()=>append([marks.get(watch)]);
     $('AtHead').onclick=()=>append([marks.get(watch)],true);
     $('Sound').onclick=()=>append([marks.get(watch)],true,true);
-    $('All').onclick=()=>append(project.shots.map(range));
+    $('All').onclick=()=>append(visibleShots().map(range));
     fader($('Master'),$('MasterLabel').querySelector('output'),(d,v)=>{d.master=v});
     $('Return').onclick=()=>{watch=null;stop();sync()};
     $('Seek').oninput=e=>seek(e.target.valueAsNumber);
@@ -579,6 +678,20 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         }
         const detail=element('div');
         detail.append(element('strong','',s.name),element('small','',c.duration?c.transition+' · '+c.duration+'f':clock(length(c))));
+        if(c.shot){
+            el.classList.add('seq-live');
+            el.title=(c.film||project.film)+' / '+el.title+' · Double-click to edit camera';
+            if(!c.duration)detail.lastChild.textContent='C++ · '+(c.film||project.film);
+            if(!t.locked&&editCamera&&w>=130){
+                const link=element('button','seq-direct');
+                link.innerHTML=icon('camera');
+                link.title='Edit camera · '+(c.film||project.film)+' / '+s.name;
+                link.setAttribute('aria-label',link.title);
+                link.disabled=frozen()||rendering;
+                link.onclick=()=>{select(t.id,i,frame>=c.at&&frame<endOf(c)?frame:c.at);direct()};
+                el.append(link);
+            }
+        }
         el.append(detail);
         if(c.duration){
             const transition=element('b');transition.style.width=percent(c.duration/length(c));el.append(transition);
@@ -650,6 +763,11 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
     const track=$('Track');
     const point=e=>Math.floor((e.clientX-track.getBoundingClientRect().left-gutter)/px);
     const position=e=>clamp(point(e),0,Math.max(0,total(state().tracks)-1));
+    track.ondblclick=e=>{
+        // Pointer capture redirects click events to the track during a drag.
+        const target=document.elementFromPoint(e.clientX,e.clientY);
+        if(target?.closest('.seq-live')&&!target.closest('[data-edge],button'))direct();
+    };
     track.onpointerdown=e=>{
         if(!ready||gesture||e.button!==0||!e.isPrimary||e.target.closest('button'))return;
         const clip=e.target.closest('.seq-clip'),lane=e.target.closest('.seq-lane');
@@ -750,7 +868,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
     $('Render').onclick=async()=>{
         try{
             stop();rendering=true;status();
-            const result=await post('timeline/render',{...data,edits:getEdits()});
+            const result=await post('timeline/render',{...data,edits:getEdits(),linkedEdits:getLinkedEdits()});
             showResult(result);
         }catch(e){report(e)}
         finally{rendering=false;status()}
@@ -769,7 +887,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
                     headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file});
                 const item=await response.json();
                 if(!response.ok)throw Error(item.error||'Could not import media.');
-                addSource(item);
+                addSource(item);$('Filter').value='';filter();
                 if(active){choose(item.id);$('Sources').scrollTop=$('Sources').scrollHeight}
             }catch(e){report(e)}
         }
@@ -785,7 +903,10 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             const result=await request('timeline');
             revision=result.revision;warning=result.warning||'';
             if(warning)notify(warning,true);
-            for(const s of [...project.shots,...result.media])addSource({...s});
+            for(const s of project.shots)addSource({...s});
+            for(const film of result.films||[])attach(film);
+            for(const s of result.media)addSource({...s});
+            filter();
             const {tracks,master}=result;
             saved=JSON.stringify({tracks,master});
             ready=true;root.inert=false;$('Actions').inert=false;

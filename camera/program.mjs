@@ -1,13 +1,13 @@
 // The program monitor composites the same frame ranges and layer order as export.
 // One offscreen WebGL renderer is shared by all C++ shots, including transitions.
 import {bake} from './path.mjs';
-import {endOf,hit} from './tracks.mjs';
+import {endOf,hit,keyOf} from './tracks.mjs';
 
 function enabled(tracks,kind){
     const solo=tracks.some(t=>t.kind===kind&&t.solo);
     return tracks.filter(t=>t.kind===kind&&!t.mute&&(!solo||t.solo));
 }
-const picture=(track,clip,source)=>({clip,source,key:track.id+':'+clip.at+':'+clip.media});
+const picture=(track,clip,source)=>({clip,source,key:track.id+':'+clip.at+':'+keyOf(clip)});
 
 export function layersAt(tracks,frame){
     const layers=[];
@@ -131,13 +131,59 @@ export function createMixer(fps,report){
     return {draw,stop,clear};
 }
 
-export function createProgram({canvas,project,request,getEdits,notify}){
+// A linked film can have the same shot and frame numbers as the host. Use
+// film-specific URLs as cache keys, and share requests for repeated layers.
+export function createSceneSampler({request,getSource,getEdits,getLinkedEdits}){
+    const paths=new Map(),meshes=new Map();
+    let bytes=0;
+    function path(url,clip){
+        if(!paths.has(url)){
+            const edits=clip.film?getLinkedEdits()[clip.film]:getEdits();
+            if(!edits)throw Error('Missing camera settings for a linked film.');
+            const pending=request(url).then(rows=>bake(rows,edits[clip.shot]));
+            paths.set(url,pending);
+            pending.catch(()=>{if(paths.get(url)===pending)paths.delete(url)});
+        }
+        return paths.get(url);
+    }
+    function geometry(url){
+        if(!meshes.has(url)){
+            const pending=request(url,{},true);
+            meshes.set(url,pending);
+            pending.then(buffer=>{
+                if(meshes.get(url)!==pending)return;
+                meshes.set(url,buffer);bytes+=buffer.byteLength;
+                for(const [key,entry] of meshes){
+                    if(bytes<=64*1024*1024||meshes.size<=1)break;
+                    if(entry.byteLength===undefined)continue;
+                    bytes-=entry.byteLength;meshes.delete(key);
+                }
+            },()=>{if(meshes.get(url)===pending)meshes.delete(url)});
+        }
+        return meshes.get(url);
+    }
+    async function sample({clip,source}){
+        const shot=getSource(clip);
+        if(!shot||shot.shot!==clip.shot||shot.film!==clip.film||
+            (clip.film&&shot.source!==clip.source))throw Error('Check the linked C++ shot and its source revision.');
+        const at=Math.min(source,shot.frames-1);
+        const prefix=clip.film?'films/'+encodeURIComponent(clip.film)+'/':'';
+        const [poses,mesh]=await Promise.all([
+            path(prefix+'path/'+clip.shot,clip),geometry(prefix+'mesh/'+(shot.first+at))
+        ]);
+        return {pose:poses[at],mesh};
+    }
+    return {sample,clear(){meshes.clear();paths.clear();bytes=0}};
+}
+
+export function createProgram({canvas,project,request,getEdits,getSource,getLinkedEdits,notify}){
     const fps=project.fps,width=canvas.width=1280,height=canvas.height=720;
     const screen=canvas.getContext('2d',{alpha:false});
     const layer=canvas.cloneNode(),flat=layer.getContext('2d'),scene=canvas.cloneNode();
-    const shots=new Map(project.shots.map(s=>[s.shot,s]));
-    const videos=new Map(),paths=new Map(),meshes=new Map(),errors=new Set();
-    let renderer,bytes=0,epoch=0,current,pending,busy=false;
+    const sampler=createSceneSampler({request,getEdits,getLinkedEdits,
+        getSource:getSource??(clip=>project.shots.find(s=>s.shot===clip.shot))});
+    const videos=new Map(),errors=new Set();
+    let renderer,epoch=0,current,pending,busy=false;
     function report(message){
         if(!errors.has(message)){errors.add(message);notify(message,true)}
     }
@@ -187,22 +233,7 @@ export function createProgram({canvas,project,request,getEdits,notify}){
             if(version!==epoch)return;
             renderer??=createPreview(scene);
         }
-        const id=p.clip.shot,shot=shots.get(id);
-        const at=Math.min(p.source,shot.frames-1),absolute=shot.first+at;
-        if(!paths.has(id)){
-            paths.set(id,request('path/'+id).then(data=>bake(data,getEdits()[id])));
-        }
-        const [poses,mesh]=await Promise.all([
-            paths.get(id),meshes.get(absolute)??request('mesh/'+absolute,{},true)
-        ]);
-        if(version===epoch&&!meshes.has(absolute)){
-            meshes.set(absolute,mesh);bytes+=mesh.byteLength;
-            while(bytes>64*1024*1024&&meshes.size>1){
-                const oldest=meshes.keys().next().value;
-                bytes-=meshes.get(oldest).byteLength;meshes.delete(oldest);
-            }
-        }
-        p.pose=poses[at];p.mesh=mesh;
+        Object.assign(p,await sampler.sample(p));
     }
     function stamp(p){
         if(p.video)flat.drawImage(p.video,0,0,width,height);
@@ -268,7 +299,7 @@ export function createProgram({canvas,project,request,getEdits,notify}){
             }
         }
         videos.forEach((slot,key)=>{if(!wanted.has(key))release(slot,key)});
-        current={layers,pictures,playing,key:pictures.map(p=>p.clip.shot||p.key).join('/')};
+        current={layers,pictures,playing,key:pictures.map(p=>p.key).join('/')};
         paint(current);
     }
     function stop(){
@@ -279,7 +310,7 @@ export function createProgram({canvas,project,request,getEdits,notify}){
     function invalidate(){
         stop();epoch++;
         videos.forEach(release);
-        sound.clear();meshes.clear();paths.clear();bytes=0;errors.clear();
+        sound.clear();sampler.clear();errors.clear();
         renderer?.dispose();renderer=null;
     }
     return {draw,stop,invalidate};

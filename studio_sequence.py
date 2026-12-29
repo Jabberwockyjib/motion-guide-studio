@@ -10,7 +10,7 @@ import tempfile
 import uuid
 
 import guide
-from studio_mix import FFMPEG, RATE, active_tracks, compose, finish, mix, prepare_audio
+from studio_mix import FFMPEG, RATE, active_tracks, compose, finish, mix, prepare_audio, source_key
 
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_SECONDS = 600
@@ -104,8 +104,9 @@ def normalize(source, folder, demuxer, filename, media_id, fps):
 
 
 class Sequence:
-    def __init__(self, project):
+    def __init__(self, project, library=None):
         self.project = project
+        self.library = library
         self.fps = project.meta["fps"]
         self.plan = project.plan.with_name("timeline.json")
         self.folder = guide.cache / "studio-sequences" / project.name / str(self.fps)
@@ -185,13 +186,32 @@ class Sequence:
             record.replace(self.folder / (media_id + ".json"))
         return item
 
-    def _source(self, clip, kind, media):
+    def _source(self, clip, kind, media, linked=None):
         if ("shot" in clip) == ("media" in clip):
             raise ValueError("Choose one source per clip.")
+        project = self.project
+        if "film" in clip or "source" in clip:
+            film, digest = clip.get("film"), clip.get("source")
+            if (kind != "video" or type(clip.get("shot")) != int or clip["shot"] < 1
+                    or not isinstance(film, str) or film == self.project.name
+                    or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+                raise ValueError("Choose a linked C++ shot and its source revision on a video track.")
+            guide.namecheck(film)
+            if self.library is None or linked is None:
+                raise ValueError("Open this timeline in Camera Studio with its linked films.")
+            # Resolve only through the studio's approved film library. Cache just
+            # for this validation so subsequent saves recheck source revisions.
+            if film not in linked:
+                linked[film] = self.library.resolve(film, digest)
+            project = linked[film]
+            if project.name != film or project.signature["source"] != digest:
+                raise ValueError(f"Linked film {film} has a different source revision.")
+            if project.meta["fps"] != self.fps:
+                raise ValueError(f"Linked film {film} must match the timeline frame rate.")
         if "shot" in clip:
-            if kind != "video" or type(clip["shot"]) != int or str(clip["shot"]) not in self.project.shots:
+            if kind != "video" or type(clip["shot"]) != int or str(clip["shot"]) not in project.shots:
                 raise ValueError("Choose an existing shot on a video track.")
-            source = self.project.shots[str(clip["shot"])]
+            source = project.shots[str(clip["shot"])]
         else:
             if not isinstance(clip["media"], str) or clip["media"] not in media:
                 raise ValueError("Imported media is missing.")
@@ -216,6 +236,7 @@ class Sequence:
             raise ValueError("Use between 1 and 32 tracks.")
         if not scalar(master):
             raise ValueError("Master gain must be between 0 and 2.")
+        linked = {}
         identifiers = set()
         total, audio_seen = 0, False
         for track in tracks:
@@ -241,10 +262,10 @@ class Sequence:
             cursor = 0
             for clip in track["clips"]:
                 if not isinstance(clip, dict) or not clip.keys() <= {
-                        "at", "start", "end", "shot", "media", "gain", "opacity",
+                        "at", "start", "end", "shot", "film", "source", "media", "gain", "opacity",
                         "transition", "duration", "fadeIn", "fadeOut"}:
                     raise ValueError("Invalid clip fields.")
-                self._source(clip, kind, media)
+                self._source(clip, kind, media, linked)
                 if type(clip.get("at")) != int or clip["at"] < cursor:
                     raise ValueError("Sort clips by start frame without overlapping on a track.")
                 cursor = finish(clip)
@@ -261,6 +282,7 @@ class Sequence:
                         or (kind == "audio" and transition != "cut")
                         or ((transition == "cut") != (clip.get("duration", 0) == 0))):
                     raise ValueError("Choose a valid video transition and duration.")
+        return linked
 
     def read(self):
         return self._read(False)
@@ -294,7 +316,7 @@ class Sequence:
                     self.validate_timeline(data.get("tracks"), data.get("master"), media)
                     result.update(tracks=data["tracks"], master=data["master"])
                 result.update(revision=hashlib.sha256(raw).hexdigest())
-            except (OSError, ValueError, RecursionError) as error:
+            except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
                 result["warning"] = f"{error} Restore or rename timeline.json before saving."
         return result
 
@@ -329,11 +351,26 @@ class Sequence:
         self.validate(clips, self.media())
         return self._export(migrate(clips), 1, edits, clips)
 
-    def export_timeline(self, tracks, master, edits):
-        self.validate_timeline(tracks, master, self.media())
-        return self._export(tracks, master, edits)
+    def export_timeline(self, tracks, master, edits, linked_edits=None):
+        linked = self.validate_timeline(tracks, master, self.media())
+        if linked_edits is None:
+            linked_edits = {}
+        if not isinstance(linked_edits, dict):
+            raise ValueError("Expected camera edits by linked film.")
+        plans = {}
+        for track in active_tracks(tracks, "video"):
+            for clip in track["clips"]:
+                name = clip.get("film")
+                if name is None or name in plans:
+                    continue
+                if name not in linked_edits:
+                    raise ValueError(f"Missing camera edits for linked film {name}. Reopen this film.")
+                project = linked[name]
+                project.table(linked_edits[name])
+                plans[name] = (project, linked_edits[name])
+        return self._export(tracks, master, edits, plans=plans)
 
-    def _export(self, tracks, master, edits, legacy=None):
+    def _export(self, tracks, master, edits, legacy=None, plans=None):
         self.project.check_source()
         media = self.media()
         clips = [clip for track in tracks for clip in track["clips"]]
@@ -349,28 +386,35 @@ class Sequence:
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             tmp = Path(temp)
             # Do not expose the individually rendered temporary angles as takes.
-            project = copy.copy(self.project)
-            project.outputs = {}
+            plans = plans or {}
             sources = {}
             for track in active_tracks(tracks, "video"):
                 for clip in track["clips"]:
+                    key = source_key(clip)
+                    if key in sources:
+                        continue
                     if "media" in clip:
-                        key = clip["media"]
                         sources[key] = self.media_path(key), media[key]["frames"]
-                    elif clip["shot"] not in sources:
+                    else:
+                        owner, camera = plans[clip["film"]] if "film" in clip else (self.project, edits)
+                        project = copy.copy(owner)
+                        project.outputs = {}
                         shot = clip["shot"]
-                        path = project.export(edits, shot=shot, destination=tmp / f"{shot}.mp4")
-                        sources[shot] = path, project.shots[str(shot)]["frames"]
+                        path = project.export(camera, shot=shot, destination=tmp / f"angle-{len(sources)}.mp4")
+                        sources[key] = path, project.shots[str(shot)]["frames"]
             picture, movie = tmp / "picture.mp4", tmp / "sequence.mp4"
             compose(tracks, sources, self.fps, frames, encoder(self.fps), picture)
             sound = mix(tracks, master, self.audio_path, self.fps, frames, picture, movie)
             stream = inspect_movie(movie, self.fps, frames, sound)
             used = {clip["media"] for clip in clips if "media" in clip}
-            record = dict(file=output.name, film=project.name, fps=self.fps, frames=frames,
+            record = dict(file=output.name, film=self.project.name, fps=self.fps, frames=frames,
                           renderer="ffmpeg", encoder="libx264",
                           media=[media[k] for k in sorted(used)],
-                          camera_plan=dict(project.signature, shots=edits), video=stream,
+                          camera_plan=dict(self.project.signature, shots=edits), video=stream,
                           mp4_sha256=guide.digest(movie))
+            if plans:
+                record["linked_camera_plans"] = {name: dict(owner.signature, shots=camera)
+                                                 for name, (owner, camera) in plans.items()}
             if legacy is None:
                 record.update(tracks=tracks, master=master,
                               audio=dict(codec="aac", channels=2, sample_rate=RATE) if sound else None)

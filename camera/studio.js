@@ -45,9 +45,10 @@ function notify(message,error=false){
     notice=setTimeout(()=>$('toast').hidden=true,error?9000:3500);
 }
 let project,shot,base,poses,frame=0,cuts,preview,original=false,mode='orbit',playing=false;
-let edits={},saved='',undo=[],redo=[],pending,invalid=-1,loading=false,saving=false,rendering=false;
+let home,active,edits,pending,invalid=-1,loading=false,saving=false,rendering=false;
+const films=new Map();
 let loaded=-1,fetching=false,version=0,lastWheel=0;
-const rail=new Map(), paths=new Map(), cache=new Map();
+const cache=new Map();
 let bytes=0;
 let director,sequence,proposal=null,workspace='camera';
 const frozen=()=>!!director?.frozen;
@@ -55,37 +56,72 @@ const readOnly=()=>original||frozen()||workspace==='sequence';
 const currentEdit=()=>proposal?.edit||edits[shot.shot];
 const map=pathMap($('map'),begin,change,end,seek);
 const keyIndices=()=>Object.keys(currentEdit()?.keys || {}).map(Number);
-const dirty=()=>JSON.stringify(edits)!==saved;
+const dirty=(owner=active)=>!!owner&&JSON.stringify(owner.project.edits)!==owner.saved;
+const unsaved=()=>Array.from(films.values()).some(dirty);
+const cameraPost=(url,data)=>post(active.prefix+url,data);
 const displayed=()=>original?base:proposal?.poses||poses;
 const focus=()=>displayed()[frame];
 const title=s=>s.name.replace(/^\d+\s+/,'');
 const clock=f=>[Math.floor(f/(60*project.fps)),Math.floor(f/project.fps)%60,f%project.fps].map(two).join(':');
 
-function listShots(){
-    $('film').textContent=project.title || project.film;
-    $('shotCount').textContent=project.shots.length+'   ·   '+project.fps+' fps';
-    for(const s of project.shots){
-        const b=button('',()=>select(s));
+// Each film owns one set of camera edits. Repeated clips share the same
+// live path, while matching shot numbers in other films remain independent.
+let posterQueue=Promise.resolve();
+function registerFilm(info){
+    const known=films.get(info.film);
+    if(known){
+        if(known.project.source!==info.source)throw Error('Film changed. Restart Camera Studio.');
+        return known;
+    }
+    const entry={
+        project:info, prefix:home?'films/'+encodeURIComponent(info.film)+'/':'',
+        saved:JSON.stringify(info.edits),undo:[],redo:[],rail:new Map(),paths:new Map(),
+        selected:info.selected||1,frame:0
+    };
+    for(const s of info.shots){
+        const b=button('',()=>select(s,0,entry));
         b.className='shot';
         const thumb=document.createElement('span'),n=document.createElement('b');
         thumb.className='thumb';n.textContent=two(s.shot);
         thumb.append(n);
         const text=document.createElement('div'),label=document.createElement('strong'),time=document.createElement('time');
-        label.textContent=title(s);time.textContent=Number((s.frames/project.fps).toFixed(2))+' s';
-        text.append(label,time);b.append(thumb,text);$('shots').append(b);
-        b.classList.toggle('changed',!!edits[s.shot]);rail.set(s.shot,b);
+        label.textContent=title(s);time.textContent=Number((s.frames/info.fps).toFixed(2))+' s';
+        text.append(label,time);b.append(thumb,text);
+        b.classList.toggle('changed',!!info.edits[s.shot]);entry.rail.set(s.shot,b);
     }
+    films.set(info.film,entry);
+    const option=new Option(info.film,info.film);
+    entry.option=option;$('cameraFilm').add(option);
+    $('cameraFilm').hidden=films.size<2;
+    if(home)queuePosters(entry);
+    return entry;
 }
-// Use an existing local poster when available. Otherwise draw a small native
-// scene sample after the main view is up, one shot at a time.
-async function posters(){
+function activate(entry){
+    if(active&&shot){active.selected=shot.shot;active.frame=frame}
+    active=entry;project=entry.project;edits=project.edits;
+    cache.clear();bytes=0;loaded=-1;
+    $('shots').replaceChildren(...entry.rail.values());
+    $('cameraFilm').value=project.film;
+    $('cameraFilm').title='Camera film · '+project.film;
+    $('film').textContent=project.title||project.film;
+    $('filename').textContent=project.plan;
+    $('save').title='Save '+project.film+' camera path (⌘ S)';
+    $('shotCount').textContent=project.shots.length+'   ·   '+project.fps+' fps';
+}
+const getShotThumb=(film,n)=>films.get(film||home.project.film)?.rail.get(n)?.querySelector('.thumb');
+function queuePosters(entry){
+    posterQueue=posterQueue.then(()=>posters(entry)).catch(error=>console.warn('Film posters unavailable',error.message));
+}
+// Use an existing poster when available. Otherwise draw a small native
+// scene sample, one shot at a time, even if the active camera has changed.
+async function posters({project,rail,paths,prefix}){
     const tile=document.createElement('canvas');
     tile.width=192;tile.height=108;
     let renderer;
     for(const s of project.shots){
         const thumb=rail.get(s.shot).querySelector('.thumb');
         try{
-            const response=await fetch('/api/still/'+s.shot,{priority:'low'});
+            const response=await fetch('/api/'+prefix+'still/'+s.shot,{priority:'low'});
             if(response.status===200){
                 const url=URL.createObjectURL(await response.blob());
                 const image=new Image();image.alt='';
@@ -93,10 +129,10 @@ async function posters(){
                 image.src=url;thumb.prepend(image);continue;
             }
             renderer??=createPreview(tile);
-            const path=paths.get(s.shot)||await request('path/'+s.shot);
+            const path=paths.get(s.shot)||await request(prefix+'path/'+s.shot);
             paths.set(s.shot,path);
             const local=Math.floor(s.frames*.4);
-            renderer.setGeometry(await request('mesh/'+(s.first+local),{},true));
+            renderer.setGeometry(await request(prefix+'mesh/'+(s.first+local),{},true));
             renderer.draw(path[local]);
             const poster=tile.cloneNode();
             poster.getContext('2d').drawImage(tile,0,0);
@@ -105,16 +141,19 @@ async function posters(){
     }
     renderer?.dispose();
 }
-async function select(next,at=0){
+async function select(next,at=0,entry=active){
     if(frozen())return;
     stop();end();document.body.classList.remove('railOpen');
     const token=++version;loading=true;
     $('loading').textContent='Loading geometry…';$('loading').hidden=false;
+    if(shot)syncState();
     $('controls').inert=true;
+    const {rail,paths,prefix}=entry;
     try{
-        const data=paths.get(next.shot)||await request('path/'+next.shot);
+        const data=paths.get(next.shot)||await request(prefix+'path/'+next.shot);
         if(token!==version)return;
         paths.set(next.shot,data);
+        if(active!==entry)activate(entry);
         shot=next;base=data;frame=at;original=false;loaded=-1;loading=false;
         map.setMesh(null);
         // Internal cuts can switch coordinate systems within a single shot.
@@ -132,16 +171,24 @@ async function select(next,at=0){
         const plane=spread(0)>2*Math.max(spread(1),spread(2))?'front':'side';
         document.querySelector('[data-plane='+plane+']').click();
     }catch(e){
-        if(token===version){$('loading').textContent=e.message;notify(e.message,true)}
+        if(token!==version)return;
+        loading=false;$('cameraFilm').value=project.film;
+        $('loading').textContent=e.message;notify(e.message,true);
+        if(shot){syncState();syncFrame();$('loading').hidden=true}
     }
 }
 function recalculate(){
     poses=bake(base,edits[shot.shot]);
     invalid=poses.findIndex(p=>!valid(p));
-    rail.get(shot.shot).classList.toggle('changed',!!edits[shot.shot]);
+    active.rail.get(shot.shot).classList.toggle('changed',!!edits[shot.shot]);
     syncState();
 }
 function syncState(){
+    const {undo,redo}=active;
+    $('cameraFilm').disabled=loading||frozen()||rendering||invalid>=0;
+    const changed=dirty();
+    const label=(changed?'• ':'')+project.film;
+    if(active.option.text!==label)active.option.text=label;
     $('undo').disabled=!undo.length||loading||frozen();
     $('redo').disabled=!redo.length||loading||frozen();
     $('save').disabled=saving||invalid>=0||loading||frozen();
@@ -156,8 +203,9 @@ function syncState(){
     for(const b of $('workspaces').children)b.disabled=loading||frozen()||rendering;
     $('directorTab').disabled||=invalid>=0;
     $('sequenceTab').disabled||=invalid>=0;
-    $('status').classList.toggle('dirty',dirty() || invalid>=0);
-    $('status').textContent=director?.reviewing?'Review proposal':frozen()?'Asking assistant…':invalid>=0?'Invalid aim at frame '+invalid:rendering?'Rendering locally…':saving?'Saving…':dirty()?'Unsaved edits':project.revision?'Path saved':'C++ path';
+    $('backToCut').disabled=$('sequenceTab').disabled;
+    $('status').classList.toggle('dirty',changed || invalid>=0);
+    $('status').textContent=director?.reviewing?'Review proposal':frozen()?'Asking assistant…':invalid>=0?'Invalid aim at frame '+invalid:rendering?'Rendering locally…':saving?'Saving…':changed?'Unsaved edits':project.revision?'Path saved':'C++ path';
 }
 function syncFrame(){
     if(!base || loading)return;
@@ -197,7 +245,7 @@ function resize(){
 // Keep only a bounded set of recent frames. Coalesce seeks while the native
 // sampler works so dragging the scrubber never queues a film's worth of requests.
 async function getMesh(){
-    const absolute=shot.first+frame;
+    const owner=active,absolute=shot.first+frame;
     if(loaded===absolute){preview.draw(focus());return}
     if(cache.has(absolute)){
         const data=cache.get(absolute);
@@ -208,7 +256,8 @@ async function getMesh(){
     fetching=true;
     let failed=false;
     try{
-        const data=await request('mesh/'+absolute,{},true);
+        const data=await request(owner.prefix+'mesh/'+absolute,{},true);
+        if(owner!==active)return;
         cache.set(absolute,data);bytes+=data.byteLength;
         while(bytes>112*1024*1024 && cache.size>1){
             const first=cache.keys().next().value;
@@ -217,7 +266,10 @@ async function getMesh(){
         if(!loading && (shot.first+frame===absolute || (playing && absolute>=shot.first && absolute<shot.first+base.length))){
             setMesh(data,absolute);
         }
-    }catch(e){failed=true;stop();notify(e.message,true);$('loading').textContent=e.message;$('loading').hidden=false}
+    }catch(e){
+        if(owner!==active)return;
+        failed=true;stop();notify(e.message,true);$('loading').textContent=e.message;$('loading').hidden=false;
+    }
     finally{
         fetching=false;
         if(!failed && !loading && loaded!==shot.first+frame)getMesh();
@@ -304,7 +356,8 @@ function begin(){
 function end(){
     if(!pending)return;
     if(JSON.stringify(pending.edit)!==JSON.stringify(edits[pending.shot.shot])){
-        undo.push(pending);if(undo.length>150)undo.shift();redo=[];
+        const {undo,redo}=active;
+        undo.push(pending);if(undo.length>150)undo.shift();redo.length=0;
     }
     pending=null;syncState();
 }
@@ -355,7 +408,7 @@ async function restore(from,to){
     if(item.edit)edits[id]=item.edit;else delete edits[id];
     await select(item.shot,item.frame);
 }
-$('undo').onclick=()=>restore(undo,redo);$('redo').onclick=()=>restore(redo,undo);
+$('undo').onclick=()=>restore(active.undo,active.redo);$('redo').onclick=()=>restore(active.redo,active.undo);
 $('key').onclick=toggleKey;
 $('reset').onclick=()=>{one(()=>delete edits[shot.shot]);map.fit()};
 const timingStyles={
@@ -386,7 +439,7 @@ function syncTiming(keys){
     // At a key, edit the outgoing move. The last key shows the incoming one.
     let i=keys.findIndex(k=>k>frame);
     if(i<0 && frame===keys.at(-1))i=keys.length-1;
-    const range=i>0 && 'layout' in project && keys[i]-keys[i-1]>1;
+    const range=i>0 && 'layout' in home.project && keys[i]-keys[i-1]>1;
     $('interval').hidden=!range;
     let active=style;
     if(range){
@@ -520,20 +573,21 @@ viewer.onwheel=e=>{
 async function save(){
     if(frozen()||saving || !shot || loading || invalid>=0)return;
     end();saving=true;syncState();
-    const snapshot=JSON.stringify(edits);
+    const owner=active,snapshot=JSON.stringify(edits);
     try{
-        const reply=await post('save',{edits,revision:project.revision});
-        saved=snapshot;project.revision=reply.revision;
-        notify('Saved '+project.plan);
+        const reply=await cameraPost('save',{edits,revision:project.revision});
+        owner.saved=snapshot;owner.project.revision=reply.revision;
+        owner.option.text=(dirty(owner)?'• ':'')+owner.project.film;
+        notify('Saved '+owner.project.plan);
     }catch(e){notify(e.message,true)}
-    finally{saving=false;syncState()}
+    finally{saving=false;syncState();if(workspace==='sequence')sequence.open()}
 }
 async function render(full){
     if(rendering || !shot || invalid>=0 || loading || readOnly())return;
     stop();end();rendering=true;syncState();
     $('render').textContent='Rendering…';
     try{
-        const result=await post('render',{edits,shot:full?null:shot.shot});
+        const result=await cameraPost('render',{edits,shot:full?null:shot.shot});
         showResult(result);
     }catch(e){notify(e.message,true)}
     finally{rendering=false;$('render').innerHTML=svg('film')+'Render shot';syncState()}
@@ -552,7 +606,7 @@ document.addEventListener('click',e=>{
 $('menu').onclick=()=>{document.body.classList.remove('wide');document.body.classList.toggle('railOpen')};
 $('closeRail').onclick=()=>document.body.classList.remove('railOpen');
 $('help').onclick=()=>{stop();$('tips').showModal()};
-window.onbeforeunload=e=>{if(dirty()||frozen()||sequence?.dirty()){e.preventDefault();e.returnValue=true}};
+window.onbeforeunload=e=>{if(unsaved()||frozen()||sequence?.dirty()){e.preventDefault();e.returnValue=true}};
 window.addEventListener('keydown',e=>{
     if(workspace==='sequence'||e.defaultPrevented||e.isComposing||e.altKey||document.querySelector('dialog[open]')||!base||loading)return;
     const key=e.key.toLowerCase();
@@ -575,12 +629,27 @@ window.addEventListener('keydown',e=>{
     if(action){e.preventDefault();$(action).click()}
 });
 
+$('cameraFilm').onchange=()=>{
+    const entry=films.get($('cameraFilm').value);
+    select(entry.project.shots[entry.selected-1],entry.frame,entry);
+};
+function editCamera(film,n,at=0){
+    const entry=films.get(film||home.project.film),target=entry?.project.shots[n-1];
+    if(!target||target.shot!==n)return notify('Choose a live C++ shot first.',true);
+    if(workspace==='sequence')switchWorkspace('camera');
+    if(workspace!=='camera')return;
+    $('backToCut').hidden=false;
+    return select(target,clamp(Math.round(at),0,target.frames-1),entry);
+}
+$('backToCut').onclick=()=>switchWorkspace('sequence');
 function switchWorkspace(next){
     if(next===workspace||frozen()||loading||!shot)return;
     stop();end();
     if(workspace==='sequence')sequence.close();
     workspace=next;original=false;
     const cutting=next==='sequence',directing=next==='director';
+    const banner=cutting?home.project:project;
+    $('film').textContent=banner.title||banner.film;
     document.body.classList.remove('wide','railOpen');
     document.body.classList.toggle('cutting',cutting);
     document.body.classList.toggle('directing',directing);
@@ -605,10 +674,14 @@ async function setupWorkspaces(){
         css.rel='stylesheet';css.href=name+'.css';document.head.append(css);
     }
     const [{setupDirector},{setupSequence}]=await Promise.all([import('./director.mjs'),import('./sequence.mjs')]);
-    sequence=await setupSequence({root:$('cutRoom'),project,request,post,notify,getEdits:()=>edits,showResult});
+    sequence=await setupSequence({
+        root:$('cutRoom'),project,request,post,notify,showResult,registerFilm,editCamera,getShotThumb,
+        getEdits:()=>home.project.edits,pathDirty:film=>dirty(films.get(film)),
+        getLinkedEdits:()=>Object.fromEntries([...films].filter(([,f])=>f!==home).map(([id,f])=>[id,f.project.edits]))
+    });
     director=setupDirector({
-        project,post,notify,seek,stop,
-        context:()=>({id:shot.shot,frame,pose:focus(),poses,base,edit:edits[shot.shot]}),
+        project,post:cameraPost,notify,seek,stop,
+        context:()=>({film:project.film,id:shot.shot,frame,pose:focus(),poses,base,edit:edits[shot.shot]}),
         redraw:()=>{syncState();director?.sync();drawTimeline()},
         play:(start,end)=>{seek(start);if(start<end)togglePlay(end)},
         review:take=>{proposal=take;syncState();syncFrame();map.fit()},
@@ -622,8 +695,8 @@ async function setupWorkspaces(){
 async function init(){
     try{
         preview=createPreview(viewer);
-        project=await request('project');edits=project.edits;saved=JSON.stringify(edits);
-        $('filename').textContent=project.plan;
+        home=registerFilm(await request('project'));
+        activate(home);
         document.title=project.film+' · Camera Studio';
         const legacy=!('layout' in project);
         setupTiming(legacy);
@@ -633,14 +706,16 @@ async function init(){
             setupLayout(project.layout,layout=>post('layout',{layout}),notify);
         }
         if(project.providers && project.multitrack){
-            try{await setupWorkspaces()}
+            try{
+                await setupWorkspaces();
+                if(!project.library)notify('Reopen Camera Studio.command to link shots from other C++ films.',true);
+            }
             catch(error){notify('Could not start the additional workspaces. '+error.message,true)}
         }else if(!legacy)notify('Reopen Camera Studio.command to use Co-Director and Sequence.',true);
-        listShots();
         const observer=new ResizeObserver(resize);
         for(const el of [viewer,$('timeline'),$('map')])observer.observe(el);
         await select(project.shots[project.selected-1]);
-        posters();
+        queuePosters(home);
         if(sequence&&location.hash==="#sequence")switchWorkspace("sequence");
     }catch(e){
         $('loading').textContent=e.message;$('title').textContent='Unable to open preview';

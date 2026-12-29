@@ -54,12 +54,14 @@ export function setupDirector({project,post,notify,context,redraw,seek,play,stop
         redraw();
     }
     function sync(){
-        const {id,frame,pose,base,edit}=context();
-        if(id!==shot){
-            shot=id;handoff=null;
+        const {film,id,frame,pose,base,edit}=context();
+        const key=film+'/'+id;
+        if(key!==shot){
+            shot=key;handoff=null;
+            $('reply').value='';$('brief').value='';
             const last=base.length-1;
-            if(!byShot.has(id))byShot.set(id,{locked:new Set(last>1?[0,last]:[]),start:0,end:last,text:''});
-            prefs=byShot.get(id);
+            if(!byShot.has(key))byShot.set(key,{locked:new Set(last>1?[0,last]:[]),start:0,end:last,text:''});
+            prefs=byShot.get(key);
             $('dirIn').max=$('dirOut').max=last;
             $('dirIn').value=prefs.start;$('dirOut').value=prefs.end;
             $('direction').value=prefs.text;

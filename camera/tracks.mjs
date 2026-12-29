@@ -6,8 +6,13 @@ export const endOf=c=>c.at+length(c);
 export const tail=t=>t.clips.length?endOf(t.clips.at(-1)):0;
 export const total=tracks=>Math.max(0,...tracks.map(tail));
 export const ordered=tracks=>[...tracks.filter(t=>t.kind==='video').reverse(),...tracks.filter(t=>t.kind==='audio')];
-export const keyOf=c=>c.shot??c.media;
-export const range=s=>({...s.shot?{shot:s.shot}:{media:s.id},start:0,end:s.frames});
+// Shot numbers are local to their film. Imported media IDs are opaque hex strings.
+export const keyOf=c=>c.film ? c.film+':'+c.shot : c.shot??c.media??c.id;
+export function range(s){
+    const ref=s.shot ? {shot:s.shot} : {media:s.id};
+    if(s.film)Object.assign(ref,{film:s.film,source:s.source});
+    return {...ref,start:0,end:s.frames};
+}
 export const hit=(t,f)=>t.clips.findIndex(c=>c.at<=f&&endOf(c)>f);
 export function newTrack(tracks,kind){
     if(tracks.length>=32)throw Error('The timeline already has 32 tracks.');

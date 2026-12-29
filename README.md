@@ -25,6 +25,8 @@ You can also double-click **Camera Studio.command** in Finder. Keep Terminal ope
 
 **Try a suggestion.** In [Co-Director](docs/EDITING.md#try-a-camera-proposal), lock the frames you like and describe a move. Compare it to your camera before applying. Claude Code and Codex CLI can generate suggestions directly. Antigravity uses a copy and paste brief. Direct requests send numeric camera context, the shot title and your direction to your provider and can use account credits.
 
+**Use several C++ films.** Run `python3 camera_studio.py coast --sequence`, choose **Link C++ film** and add shots from Alpine. Double-click a live clip to adjust its camera at the matching frame. [Return to the cut](docs/EDITING.md#edit-cameras-across-c-films) to see the change. Video imports are optional.
+
 **Cut a sequence.** Switch to [Sequence](docs/EDITING.md#assemble-a-sequence) to layer shots, trim clips, add transitions and mix stereo audio. Rearrange the panels to suit your screen. Ask [Edit Co-Director](docs/EDITING.md#edit-with-chat) for a change, preview it, then apply or discard. Export a 1080p MP4 with the mix or a silent guide.
 
 [![Layered video, sound, transitions and editing chat in Sequence](docs/assets/sequence.png)](docs/EDITING.md#assemble-a-sequence)

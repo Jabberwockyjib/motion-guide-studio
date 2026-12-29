@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createMixer,layersAt} from '../camera/program.mjs';
+import {createMixer,createSceneSampler,layersAt} from '../camera/program.mjs';
 
 const base={id:'v1',kind:'video',clips:[{at:0,start:2,end:26,shot:1}]};
 const angle={at:4,start:7,end:15,media:'angle',duration:4,transition:'dissolve'};
@@ -103,4 +103,64 @@ test('stereo mixer schedules source ranges together, respects levels and silence
         if(savedAudio)globalThis.AudioContext=savedAudio;
         else delete globalThis.AudioContext;
     }
+});
+
+test('same-numbered shots and frames in different films keep their own poses and geometry',async()=>{
+    const host={shot:1,at:0,start:0,end:8};
+    const a={...host,film:'coast',source:'a'.repeat(64)};
+    const b={...host,film:'alpine',source:'b'.repeat(64)};
+    const commands=[];
+    const request=async(url,opts,binary)=>{
+        commands.push(url);
+        if(binary)return new TextEncoder().encode(url).buffer;
+        return Array.from({length:8},(_,f)=>[f,0,8,f,0,0,35,0]);
+    };
+    const keys=lens=>({1:{keys:{0:[0,0,8,0,0,0,lens,0]}}});
+    const edits={coast:keys(70),alpine:keys(85)};
+    const sampler=createSceneSampler({request,getEdits:()=>keys(24),getLinkedEdits:()=>edits,
+        getSource:c=>({...({coast:a,alpine:b}[c.film]||host),first:10,frames:8})});
+    const sample=clip=>sampler.sample({clip,source:3});
+    const results=await Promise.all([host,a,b,a].map(sample));
+    assert.deepEqual(results.map(s=>s.pose[6]),[24,70,85,70]);
+    const path=s=>new TextDecoder().decode(s.mesh);
+    assert.deepEqual(results.map(path),['mesh/13','films/coast/mesh/13','films/alpine/mesh/13','films/coast/mesh/13']);
+    assert.equal(commands.length,6);
+    for(const clip of [a,b,host])await sample(clip);
+    assert.equal(commands.length,6);
+    const tracks=[{id:'v1',kind:'video',clips:[a,{...b,at:8,transition:'dissolve',duration:3}]}];
+    const [layer]=layersAt(tracks,9);
+    assert.notEqual(layer.incoming.key,layer.outgoing.key);
+    assert.equal(path(await sampler.sample(layer.outgoing)),'films/coast/mesh/17');
+    assert.equal(path(await sampler.sample(layer.incoming)),'films/alpine/mesh/11');
+    await assert.rejects(sample({...a,source:'c'.repeat(64)}),/revision/);
+    edits.coast=keys(30);
+    sampler.clear();
+    assert.equal((await sample(a)).pose[6],30);
+    assert.equal((await sample(b)).pose[6],85);
+});
+
+test('switching back from Camera drops pending samples and retries a failed geometry request',async()=>{
+    const clip={shot:1,film:'coast',source:'a'.repeat(64)};
+    let calls=0,release;
+    const old=new Promise(resolve=>{release=resolve});
+    const frame={clip,source:0};
+    const sampler=createSceneSampler({
+        getSource:()=>({...clip,first:0,frames:1}),
+        getLinkedEdits:()=>({coast:{}}),
+        request:async(url,opts,binary)=>{
+            if(!binary)return [[0,0,8,0,0,0,35,0]];
+            if(++calls===1)return old;
+            if(calls===2)throw Error('Loading geometry');
+            return Uint8Array.of(9).buffer;
+        }
+    });
+    const previous=sampler.sample(frame);
+    sampler.clear();
+    await assert.rejects(sampler.sample(frame),/Loading geometry/);
+    const current=await sampler.sample(frame);
+    release(Uint8Array.of(1).buffer);
+    await previous;
+    assert.equal(new Uint8Array(current.mesh)[0],9);
+    assert.equal((await sampler.sample(frame)).mesh,current.mesh);
+    assert.equal(calls,3);
 });

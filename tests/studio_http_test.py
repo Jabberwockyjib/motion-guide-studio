@@ -91,6 +91,32 @@ class StudioRoutes(unittest.TestCase):
         self.call("api/timeline/save", dict(edit, revision=""), 400)
         self.call("api/sequence/save", dict(clips=[], revision=""), 400)
 
+    def test_linked_camera_endpoints_only_serve_explicit_links(self):
+        child = Mock()
+        child.name = "coast"
+        child.meta = dict(fps=24)
+        child.signature = dict(source="e"*64)
+        child.preferences = {}
+        child.shots = {"1": dict(shot=1, name="Another angle", first=0, frames=8)}
+        child.plan = studio.guide.root / "films/coast/camera-path.json"
+        child.read.return_value = ({}, "")
+        child.path.return_value = [[1, 2, 3]]
+        child.save.return_value = dict(revision="saved")
+        body = dict(film="coast")
+        with patch("studio_library.FilmLibrary._load", return_value=child) as build:
+            self.call("api/films/link", body, 403, Origin="https://example.org")
+            self.call("api/films/coast/path/1", status=400)
+            self.call("api/films/coast/save", dict(edits={}, revision=""), 400)
+            build.assert_not_called()
+        with patch("studio_library.FilmLibrary._load", autospec=True,
+                   side_effect=lambda lib, name, digest: lib.loaded.setdefault(name, child)):
+            self.assertEqual(self.call("api/films/link", body)["shots"][0]["frames"], 8)
+            self.assertEqual(self.call("api/films/coast/path/1"), [[1, 2, 3]])
+            self.assertEqual(self.call("api/films/coast/save", dict(edits={}, revision=""))["revision"], "saved")
+            child.save.assert_called_once_with({}, "")
+            self.project.save.assert_not_called()
+            self.call("api/films/coast/timeline", status=404)
+
     def test_sequence_revision_and_private_media(self):
         data = dict(clips=[dict(shot=1, start=2, end=8)], revision="")
         self.call("api/sequence/save", data, 403, Origin="null")
