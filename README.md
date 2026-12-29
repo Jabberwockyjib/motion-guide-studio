@@ -31,10 +31,13 @@ You can also double-click **Camera Studio.command** in Finder. Keep Terminal ope
 
 ### Claude Code, Antigravity and Codex
 
-Open **the repository root** as your workspace. Start Claude Code there with `claude`, or use **Open Folder** in the Antigravity IDE. The repository includes a [Claude Code skill](.claude/skills/motion-guide/SKILL.md) and a matching [Antigravity skill](.agents/skills/motion-guide/SKILL.md). Try the following request in either tool.
+Open **the repository root** as your workspace. Start Claude Code there with `claude`, or use **Open Folder** in the Antigravity IDE. The repository includes a [Claude Code skill](.claude/skills/motion-guide/SKILL.md) and a matching [Antigravity skill](.agents/skills/motion-guide/SKILL.md). In Claude Code, type `/motion-guide`. In Antigravity, use the same skill where it appears in the slash menu, or paste the plain-language request below.
+
+**Antigravity IDE** also includes a direct path through [workspace tasks](.vscode/tasks.json). Open the command palette, choose **Tasks: Run Task**, then **Motion Guide: Open Camera Studio (Mac)**. Accept `coast` or enter your own film folder. **Motion Guide: Show shot list** and **Motion Guide: Check tools** run on both Mac and Windows. These tasks do not send a chat prompt.
 
 ```text
-/motion-guide Preview the first shot of coast. Keep the original camera.
+Read .agents/skills/motion-guide/SKILL.md. Preview the first shot of coast.
+Keep the original camera.
 On a Mac, open Camera Studio so I can adjust the move myself.
 ```
 

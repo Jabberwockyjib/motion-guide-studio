@@ -1,0 +1,43 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Motion Guide: Open Camera Studio (Mac)",
+      "type": "process",
+      "command": "python3",
+      "args": ["camera_studio.py", "${input:film}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "reveal": "always" }
+    },
+    {
+      "label": "Motion Guide: Show shot list",
+      "type": "process",
+      "command": "python3",
+      "args": ["mac_guide.py", "${input:film}", "--info"],
+      "windows": {
+        "command": "python",
+        "args": ["guide.py", "${input:film}", "--info"]
+      },
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Motion Guide: Check tools",
+      "type": "process",
+      "command": "python3",
+      "args": ["mac_guide.py", "--check"],
+      "windows": { "command": "python", "args": ["doctor.py"] },
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "film",
+      "type": "promptString",
+      "description": "Film folder name under films/",
+      "default": "coast"
+    }
+  ]
+}
