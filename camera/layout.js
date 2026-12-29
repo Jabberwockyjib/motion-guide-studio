@@ -3,7 +3,7 @@
 const cameraNames={rail:'Shots', picture:'Preview', transport:'Timeline', pathPanel:'Camera path', inspector:'Camera'};
 const limits={rail:[164,120],picture:[290,180],transport:[292,94],pathPanel:[286,154],inspector:[246,186]};
 const cutNames={seqBin:'Sources',seqMonitor:'Program',seqInspector:'Inspector',seqAssistant:'Edit Co-Director',seqTimeline:'Edit timeline'};
-Object.assign(limits,{seqBin:[178,135],seqMonitor:[290,205],seqInspector:[214,150],seqAssistant:[238,210],seqTimeline:[358,168]});
+Object.assign(limits,{seqBin:[178,135],seqMonitor:[290,205],seqInspector:[214,150],seqAssistant:[238,210],seqTimeline:[316,168]});
 const gap=6;
 const split=(axis,ratio,a,b)=>({axis,ratio,a,b});
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -19,6 +19,16 @@ export function defaultLayout(w,h,beside=false){
 }
 
 export function sequenceLayout(w,h,stack=false){
+    if(w<772){
+        // Keep the chat beside the monitor when the editor is in a side pane.
+        const lower=w<430?split('y',.4,'seqBin','seqInspector'):split('x',.44,'seqBin','seqInspector');
+        if(w>=540&&!stack){
+            return split('y',.39,split('x',.62,'seqMonitor','seqAssistant'),
+                split('y',.58,'seqTimeline',lower));
+        }
+        return split('y',.24,'seqMonitor',split('y',.34,'seqTimeline',
+            split('y',w<430?.61:.5,lower,'seqAssistant')));
+    }
     // The stack preset trades space in the bin for a wider program monitor.
     const bin=clamp(w*.16,202,300),info=clamp(w*.16,228,300),chat=clamp(w*.20,264,360);
     const upper=h-gap-clamp(h*.382,246,460);
@@ -87,25 +97,30 @@ function position(el,{x,y,w,h}){
 }
 
 
-export function setupLayout(saved,save,notify,sequence=false){
+export function setupLayout(saved,save,notify,sequence=false,compact=null){
     const names=sequence?cutNames:cameraNames;
     const describe=node=>typeof node==='string'?names[node]:describe(node.a)+', '+describe(node.b);
     const $=id=>document.getElementById(id);
     const main=sequence?$('cutRoom'):document.querySelector('main'),ids=Object.keys(names);
     const tool=id=>$(sequence?'seq'+id[0].toUpperCase()+id.slice(1):id);
-    const preset=beside=>(sequence?sequenceLayout:defaultLayout)(main.clientWidth,main.clientHeight,beside);
-    const layout=tree=>arrange(tree,main.clientWidth,main.clientHeight);
+    const height=()=>Math.max(main.clientHeight,!sequence?0:
+        main.clientWidth<430?1350:main.clientWidth<540?1110:main.clientWidth<772?820:0);
+    const preset=beside=>(sequence?sequenceLayout:defaultLayout)(main.clientWidth,height(),beside);
+    const layout=tree=>arrange(tree,main.clientWidth,height());
     const overlay=document.createElement('div');
     overlay.className='dropPreview';overlay.hidden=true;main.append(overlay);
-    let custom=saved,tree,state,drag,selected,suppressClick,queue=Promise.resolve();
+    const layouts=[saved,compact];
+    let size=0,tree,state,drag,selected,suppressClick,queue=Promise.resolve();
     const bars=[];
     function persist(value){
-        custom=value;
-        const snapshot=structuredClone(value);
-        queue=queue.then(()=>save(snapshot)).catch(()=>notify('Could not save layout. Check the local server.',true));
+        layouts[size]=value;
+        const snapshot=structuredClone(value),small=size===1;
+        queue=queue.then(()=>save(snapshot,small)).catch(()=>notify('Could not save layout. Check the local server.',true));
     }
     function refresh(){
-        const desktop=main.clientWidth>=(sequence?772:900)&&!document.body.classList.contains('wide');
+        const desktop=main.clientWidth>=(sequence?316:900)&&!document.body.classList.contains('wide');
+        if(!drag)size=sequence&&main.clientWidth<772?1:0;
+        const custom=layouts[size];
         if((!desktop||!main.clientHeight)&&drag){finish(false);return}
         if(!drag)tree=custom||preset(false);
         state=desktop && layout(tree);
@@ -115,6 +130,7 @@ export function setupLayout(saved,save,notify,sequence=false){
         }
         tool('arrange').hidden=!state;
         tool('sideBySide').disabled=!layout(preset(true));
+        if(sequence)tool('sideBySide').hidden=main.clientWidth<540;
         main.classList.toggle('docked',!!state);
         if(!state){
             menu(false);
@@ -149,7 +165,7 @@ export function setupLayout(saved,save,notify,sequence=false){
     }
     function target(x,y){
         const box=main.getBoundingClientRect();
-        x-=box.left;y-=box.top;
+        x+=main.scrollLeft-box.left;y+=main.scrollTop-box.top;
         for(const [id,r] of Object.entries(state.panels)){
             if(id===drag.id)continue;
             const u=(x-r.x)/r.w,v=(y-r.y)/r.h;

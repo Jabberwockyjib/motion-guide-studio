@@ -241,8 +241,13 @@ class Project:
             atomic_write(self.plan, raw)
         return {"revision": hashlib.sha256(raw).hexdigest()}
 
-    def layout(self, sequence=False):
-        path = self.layout_path.with_name("sequence-layout.json") if sequence else self.layout_path
+    def _layout_file(self, sequence, compact):
+        if not sequence:
+            return self.layout_path
+        return self.layout_path.with_name("sequence-compact.json" if compact else "sequence-layout.json")
+
+    def layout(self, sequence=False, compact=False):
+        path = self._layout_file(sequence, compact)
         try:
             layout = json.loads(path.read_bytes())
             validate_layout(layout, CUT_PANELS if sequence else PANELS)
@@ -250,8 +255,8 @@ class Project:
         except (OSError, ValueError, RecursionError):
             return None
 
-    def save_layout(self, layout, sequence=False):
-        path = self.layout_path.with_name("sequence-layout.json") if sequence else self.layout_path
+    def save_layout(self, layout, sequence=False, compact=False):
+        path = self._layout_file(sequence, compact)
         validate_layout(layout, CUT_PANELS if sequence else PANELS)
         with self.lock:
             self.layout_path.parent.mkdir(parents=True, exist_ok=True)
@@ -372,6 +377,7 @@ def handler_for(project, start):
                         title=project.preferences.get("title", project.name),
                         providers=director.providers(), sequence=True, multitrack=True,
                         sequenceLayout=project.layout(sequence=True),
+                        sequenceCompact=project.layout(sequence=True, compact=True),
                         cuts=project.preferences.get("cuts", {}), layout=project.layout(),
                         plan=str(project.plan.relative_to(guide.root)))))
                 m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
@@ -413,7 +419,10 @@ def handler_for(project, start):
                 if url == "api/timeline/save":
                     return self.send(json_bytes(sequence.save_timeline(data["tracks"], data["master"], data["revision"])))
                 if url == "api/timeline/layout":
-                    return self.send(json_bytes(project.save_layout(data["layout"], sequence=True)))
+                    compact = data.get("compact", False)
+                    if type(compact) != bool:
+                        raise ValueError("Invalid layout size.")
+                    return self.send(json_bytes(project.save_layout(data["layout"], sequence=True, compact=compact)))
                 if url == "api/edit/brief":
                     return self.send(json_bytes(editor.brief(data)))
                 if url == "api/edit/import":

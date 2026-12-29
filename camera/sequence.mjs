@@ -190,7 +190,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         if(s.audio||s.kind==='audio')add('audio');
         return tracks;
     };
-    setupLayout(project.sequenceLayout,layout=>post('timeline/layout',{layout}),notify,true);
+    setupLayout(project.sequenceLayout,(layout,compact)=>post('timeline/layout',{layout,compact}),notify,true,project.sequenceCompact);
     chat=setupEditChat({root:$('Chat'),project,post,notify,snapshot:()=>structuredClone(snapshot()),
         onState:()=>{if(ready)status()},
         preview:next=>{

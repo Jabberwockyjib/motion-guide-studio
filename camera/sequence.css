@@ -159,3 +159,18 @@
 #seqTrack:focus-visible{outline:1px solid #3e6575}
 #cutRoom .seq-fader input,#cutRoom #seqMaster{margin:0}
 @media(max-width:800px){#cutRoom .seq-tools{height:auto;flex-wrap:wrap;gap:1px;padding-block:4px}}
+@media(max-width:771px){
+    #cutRoom.docked{overflow:auto;--lane:clamp(46px,5.75vh,58px)}
+    #cutRoom .seq-tools{padding-inline:6px;gap:1px}
+    #cutRoom .seq-tools button{padding-inline:6px}
+    #cutRoom .seq-tools .grip{padding:0}
+    #cutRoom .seq-strip span{padding-bottom:0}
+    .cutting header{overflow:visible;position:relative;z-index:6}
+    #seqLayoutOptions{position:fixed;top:51px;right:12px}
+}
+@media(max-width:565px){
+    #seqLayoutButton{font-size:0;gap:0;padding:0 5px}
+    .cutting #workspaces button{padding-inline:4px}
+    .cutting #seqActions button[aria-label]{width:25px;padding:0}
+}
+@media(max-width:354px){.cutting #seqActions button[aria-label]{width:22px}}

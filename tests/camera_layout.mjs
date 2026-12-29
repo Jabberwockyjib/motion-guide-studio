@@ -68,7 +68,7 @@ test('every drop preserves each panel once and leaves the source tree unchanged'
 
 test('Sequence docking and resize preserve all five panels across desktop layouts', () => {
   const edit = ['seqAssistant', 'seqBin', 'seqInspector', 'seqMonitor', 'seqTimeline'];
-  for (const [w, h] of [[780, 530], [1024, 660], [1440, 840], [1920, 1050]]) {
+  for (const [w, h] of [[320, 1350], [390, 1350], [465, 1110], [540, 820], [726, 856], [780, 530], [1024, 660], [1440, 840], [1920, 1050]]) {
     for (const stack of [false, true]) {
       const tree = sequenceLayout(w, h, stack);
       const {panels, dividers} = arrange(tree, w, h);

@@ -30,7 +30,7 @@ Try this on the first shot of the included Coast film.
 
 Open **Sequence** for the timeline, or add `#sequence` to your local Studio URL. The five panels have their own layout. Drag the dotted handle on Sources, Program, Inspector, Edit Co-Director or Timeline. Drop it in the center of another panel to swap, or near an edge to dock there. You can also click two handles to swap. Drag the dividers or focus one and press arrow keys. Hold Shift for larger steps. Double-click a divider to balance its sides.
 
-**Layout → Wide monitor** stacks Sources and Inspector. **Reset layout** restores the default. Studio remembers the arrangement in `.build/sequence-layout.json`, separately from Camera. Narrow windows stack panels until there's room to dock them again.
+**Layout → Wide monitor** stacks Sources and Inspector. **Reset layout** restores the default. Studio remembers the arrangement in `.build/sequence-layout.json`, separately from Camera. A narrow window keeps its own arrangement in `.build/sequence-compact.json`. Scroll to reach lower panels on a small screen.
 
 ### Build a cut
 

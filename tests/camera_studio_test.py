@@ -141,7 +141,10 @@ class CameraStudioTest(unittest.TestCase):
             p.save_layout(LAYOUT, sequence=True)
         with self.assertRaises(ValueError):
             p.save_layout(layout)
+        self.assertIsNone(p.layout(sequence=True, compact=True))
+        p.save_layout(layout, sequence=True, compact=True)
         p.save_layout(None, sequence=True)
+        self.assertEqual(p.layout(sequence=True, compact=True), layout)
         self.assertIsNone(p.layout(sequence=True))
         self.assertEqual(p.layout(), LAYOUT)
 
