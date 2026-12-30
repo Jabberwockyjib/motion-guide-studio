@@ -54,8 +54,8 @@ export function setupDirector({project,post,notify,context,redraw,seek,play,stop
         redraw();
     }
     function sync(){
-        const {film,id,frame,pose,base,edit}=context();
-        const key=film+'/'+id;
+        const {film,take,id,frame,pose,base,edit}=context();
+        const key=film+'/'+id+'/'+(take||'');
         if(key!==shot){
             shot=key;handoff=null;
             $('reply').value='';$('brief').value='';
@@ -136,7 +136,8 @@ export function setupDirector({project,post,notify,context,redraw,seek,play,stop
         $('reply').value='';$('brief').value='';
         controls();stop();review(null);
         if(keep)apply(edit);
-        notify(keep?'Move applied. Save path to keep it.':'Proposal discarded. Your camera is unchanged.');
+        notify(keep?(context().take?'Move applied. Save take to keep it.':'Move applied. Save path to keep it.'):
+            'Proposal discarded. Your camera is unchanged.');
     }
     async function suggest(){
         if(busy||candidate)return;

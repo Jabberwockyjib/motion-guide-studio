@@ -53,7 +53,9 @@ def finish(clip):
 
 
 def source_key(clip):
-    """Each live film numbers its shots from one. Media use opaque string IDs."""
+    """A take needs its own render even when the film and shot match."""
+    if "take" in clip:
+        return clip.get("film"), clip["shot"], clip["take"]["id"]
     if "film" in clip:
         return clip["film"], clip["shot"]
     return clip.get("shot", clip.get("media"))

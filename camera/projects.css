@@ -1,0 +1,68 @@
+header #projectsOpen[aria-label]{flex:none;width:auto;max-width:160px;padding:0 9px;margin-left:8px;font-size:12px;gap:6px}
+#projectsOpen span{overflow:hidden;text-overflow:ellipsis}
+#projectsOpen svg,#projectsOpen.named{color:var(--accent)}
+#projectsOpen.named{background:#20353e}
+#projectsOpen.notes::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--gold);flex:none}
+header #helpOpen{flex:none;color:#aeb9c8}
+#projectDialog{width:min(570px,96vw);max-width:none;padding:0;line-height:1.45;overflow:hidden}
+#projectDialog[open]{display:flex;flex-direction:column;max-height:min(730px,90dvh)}
+#projectDialog .book-bar,.book-line,.book-row,#bookNav{display:flex;align-items:center;gap:9px}
+#projectDialog .book-bar{padding:16px 22px 9px}
+#projectDialog .book-footer{padding:14px 20px;border-top:1px solid var(--line);background:#171a20}
+#projectDialog h1,#projectDialog p{margin:0}
+#projectDialog h1{font-size:19px}
+#bookNav{padding:0 22px;gap:14px;border-bottom:1px solid #363b42}
+#bookNav button{height:37px;padding:0 2px;border-bottom:2px solid transparent;border-radius:0;color:var(--dim)}
+#bookNav [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.book-main{padding:22px;overflow:auto;min-height:0;scrollbar-width:thin}
+.book-main section{display:flex;flex-direction:column;gap:12px}
+#projectDialog p,#bookMessage{font-size:12px;color:#aebaca;overflow-wrap:anywhere}
+#bookMessage{padding:10px 22px;color:var(--accent);background:#20363e}
+#bookMessage.error{color:#ffb9a1;background:#372728}
+#bookMessage button{height:24px;margin-left:8px}
+#projectDialog input,#projectDialog textarea{border-radius:6px;border:1px solid #3a434c;background:#13171c;color:var(--ink);padding:9px 11px;font:inherit;line-height:1.4;min-width:0;width:100%;resize:vertical}
+#projectDialog select{flex:none;text-align:left}
+#projectDialog #bookName{font-size:16px;font-weight:550}
+#projectDialog #bookName:read-only{padding:0;background:none;border:0;color:var(--accent);font-size:20px}
+#bookCounts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:#303841;border-radius:9px;border:1px solid #313841;overflow:hidden;margin:6px 0 13px}
+#bookCounts div{display:flex;flex-direction:column;align-items:center;gap:3px;padding:12px 0;background:#222931;font-size:11px;color:#adbac7}
+#bookCounts b{font:550 18px var(--mono);color:var(--ink)}
+#projectDialog .book-row{border-top:1px solid #303841;min-height:40px;padding:7px 0}
+#projectDialog strong{flex:1;min-width:0;font-weight:500;overflow-wrap:anywhere}
+#projectDialog small{font:12px -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+#projectDialog small.changed{color:var(--gold)}
+#bookAssets h3{margin:12px 0 8px}
+#bookAssets a{padding:6px;text-decoration:none}
+.book-note{display:flex;flex-direction:column;gap:8px;padding:13px 0;border-top:1px solid var(--line)}
+#projectDialog .book-note p{color:var(--ink);white-space:pre-wrap}
+.book-tag{display:inline-block;text-align:center;min-width:57px;padding:3px 7px;font:11px var(--mono);border-radius:4px;background:#263d46;color:#84dcee}
+#projectDialog #bookSave{background:var(--accent);color:#0d2329;font-weight:600;padding:0 14px;height:34px}
+#projectDialog #bookSave:hover{background:#abf1fc}
+#projectDialog[inert]{cursor:progress}
+@media(max-width:1330px){
+ header:has(#projectsOpen:not([hidden])) .brand{font-size:0;gap:0}
+ header #projectsOpen[aria-label]{max-width:116px}
+}
+@media(max-width:1150px){
+ header:has(#projectsOpen:not([hidden])) #film{display:none}
+ header #projectsOpen[aria-label]{margin-left:2px}
+}
+@media(max-width:1020px){
+ header #projectsOpen[aria-label]{padding:0;width:29px}
+ #projectsOpen span{display:none}
+ #projectsOpen.notes::after{position:absolute;margin:0 0 16px 17px}
+ header:has(#projectsOpen:not([hidden])) .brand{display:none}
+}
+@media(max-width:890px){
+ header:has(#projectsOpen:not([hidden])) #save,header:has(#projectsOpen:not([hidden])) #render{font-size:0;gap:0;padding-inline:7px}
+ header:has(#projectsOpen:not([hidden])) #save svg,header:has(#projectsOpen:not([hidden])) #render svg{display:block}
+}
+@media(max-width:615px){
+ body header:has(#projectsOpen:not([hidden])){overflow-x:auto;padding-inline:5px;gap:0;scrollbar-width:none}
+ header #helpOpen[aria-label],header #projectsOpen[aria-label]{width:25px;margin:0}
+ #projectDialog .book-bar,.book-main,#bookNav{padding-inline:13px}
+ #bookNav{gap:10px}
+ #projectDialog .book-footer{flex-wrap:wrap;padding-inline:10px;gap:3px}
+ #bookCounts div{font-size:10px}
+ #projectDialog #bookState{font-size:10px}
+}

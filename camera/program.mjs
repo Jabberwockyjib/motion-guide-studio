@@ -1,7 +1,7 @@
 // The program monitor composites the same frame ranges and layer order as export.
 // One offscreen WebGL renderer is shared by all C++ shots, including transitions.
 import {bake} from './path.mjs';
-import {endOf,hit,keyOf} from './tracks.mjs';
+import {cameraEdit,endOf,hit,keyOf} from './tracks.mjs';
 
 function enabled(tracks,kind){
     const solo=tracks.some(t=>t.kind===kind&&t.solo);
@@ -41,7 +41,7 @@ export function createMixer(fps,report){
         const key=media+'/'+block;
         if(!cache.has(key)){
             const first=44+block*RATE*4;
-            const pending=fetch('/audio/'+media,{headers:{Range:'bytes='+first+'-'+(first+RATE*4-1)}})
+            const pending=fetch('audio/'+media,{headers:{Range:'bytes='+first+'-'+(first+RATE*4-1)}})
                 .then(res=>{
                     if(res.status!==206)throw Error('Cannot read audio for this clip.');
                     return res.arrayBuffer();
@@ -136,15 +136,23 @@ export function createMixer(fps,report){
 export function createSceneSampler({request,getSource,getEdits,getLinkedEdits}){
     const paths=new Map(),meshes=new Map();
     let bytes=0;
+    // Share the native path and mesh across takes, including both sides of a
+    // dissolve. Edits are immutable timeline snapshots. Undo can replace the
+    // edit on the very same take ID, so cache its poses by edit object.
     function path(url,clip){
         if(!paths.has(url)){
-            const edits=clip.film?getLinkedEdits()[clip.film]:getEdits();
-            if(!edits)throw Error('Missing camera settings for a linked film.');
-            const pending=request(url).then(rows=>bake(rows,edits[clip.shot]));
-            paths.set(url,pending);
-            pending.catch(()=>{if(paths.get(url)===pending)paths.delete(url)});
+            const source={rows:request(url),angles:new WeakMap()};
+            paths.set(url,source);
+            source.rows.catch(()=>{if(paths.get(url)===source)paths.delete(url)});
         }
-        return paths.get(url);
+        const {rows,angles}=paths.get(url),edit=cameraEdit(clip,getEdits,getLinkedEdits);
+        if(!edit)return rows;
+        if(!angles.has(edit)){
+            const pending=rows.then(base=>bake(base,edit));
+            angles.set(edit,pending);
+            pending.catch(()=>{if(angles.get(edit)===pending)angles.delete(edit)});
+        }
+        return angles.get(edit);
     }
     function geometry(url){
         if(!meshes.has(url)){
@@ -215,7 +223,7 @@ export function createProgram({canvas,project,request,getEdits,getSource,getLink
             video.onloadedmetadata=()=>align(slot);
             video.onloadeddata=video.onseeked=()=>{if(current&&!current.playing)paint(current)};
             video.onerror=()=>report('Cannot preview this video in this browser.');
-            video.src='/media/'+p.clip.media;
+            video.src='media/'+p.clip.media;
             videos.set(p.key,slot);
         }
         slot.playing=playing;slot.source=p.source;p.video=slot.video;

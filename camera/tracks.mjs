@@ -8,6 +8,26 @@ export const total=tracks=>Math.max(0,...tracks.map(tail));
 export const ordered=tracks=>[...tracks.filter(t=>t.kind==='video').reverse(),...tracks.filter(t=>t.kind==='audio')];
 // Shot numbers are local to their film. Imported media IDs are opaque hex strings.
 export const keyOf=c=>c.film ? c.film+':'+c.shot : c.shot??c.media??c.id;
+// A null take edit explicitly keeps the scripted motion, even if the source
+// camera is changed later. Other clips continue following their film's path.
+export function cameraEdit(c,getEdits,getLinkedEdits){
+    if(c.take)return c.take.edit;
+    const edits=c.film?getLinkedEdits()[c.film]:getEdits();
+    if(!edits)throw Error('Missing camera settings for a linked film.');
+    return edits[c.shot]??null;
+}
+function newTake(edit){
+    return {id:crypto.randomUUID().replaceAll('-',''),edit:structuredClone(edit)};
+}
+export function duplicate(t,i,getEdits,getLinkedEdits){
+    const clips=writable(t).clips,c=clips[i];
+    if(!c)throw Error('Select a clip to duplicate.');
+    const item={...c,at:endOf(c)};
+    if(c.shot)item.take=newTake(cameraEdit(c,getEdits,getLinkedEdits));
+    for(const other of clips.slice(i+1))other.at+=length(c);
+    clips.splice(i+1,0,item);
+    return item;
+}
 export function range(s){
     const ref=s.shot ? {shot:s.shot} : {media:s.id};
     if(s.film)Object.assign(ref,{film:s.film,source:s.source});
@@ -58,6 +78,7 @@ export function split(t,i,frame){
     const c=writable(t).clips[i];
     if(!c||!Number.isInteger(frame)||frame<=c.at||frame>=endOf(c))throw Error('Place the playhead inside a clip.');
     const at=c.start+frame-c.at, a=fit({...c,end:at}),b=fit({...c,start:at,at:frame});
+    if(c.take)b.take=newTake(c.take.edit);
     delete a.fadeOut;
     delete b.fadeIn;delete b.transition;delete b.duration;
     t.clips.splice(i,1,a,b);

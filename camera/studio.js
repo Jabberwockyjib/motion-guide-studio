@@ -33,9 +33,19 @@ document.querySelectorAll('[data-icon]').forEach(b=>b.insertAdjacentHTML('afterb
 const two=v=>String(v).padStart(2,'0');
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const button=(label,action)=>{const b=document.createElement('button');b.textContent=label;b.onclick=action;return b};
-const post=(url,data)=>request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+let projects;
+async function post(url,data){
+    const result=await request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    if(result.bookUpdate&&home?.project.workspace?.revision===result.bookUpdate.previous)
+        home.project.workspace.revision=result.bookUpdate.revision;
+    if(data.prompt&&/(^|\/)(director|edit)(\/brief)?$/.test(url)){
+        projects?.remember(url.startsWith('edit')?'Edit':'Camera',data.prompt,
+            url.startsWith('edit')?'Frame '+data.frame:project.film+' / '+data.shot+(active.take?' · '+active.take.label:''));
+    }
+    return result;
+}
 async function request(url,opts={},binary=false){
-    const r=await fetch('/api/'+url,opts);
+    const r=await fetch('api/'+url,opts);
     if(!r.ok) throw Error((await r.json().catch(()=>({}))).error || 'Camera Studio is unavailable. Restart the launcher.');
     return binary?r.arrayBuffer():r.json();
 }
@@ -57,16 +67,18 @@ const currentEdit=()=>proposal?.edit||edits[shot.shot];
 const map=pathMap($('map'),begin,change,end,seek);
 const keyIndices=()=>Object.keys(currentEdit()?.keys || {}).map(Number);
 const dirty=(owner=active)=>!!owner&&JSON.stringify(owner.project.edits)!==owner.saved;
-const unsaved=()=>Array.from(films.values()).some(dirty);
+const unsaved=()=>!!active?.take&&dirty()||Array.from(films.values()).some(dirty);
 const cameraPost=(url,data)=>post(active.prefix+url,data);
 const displayed=()=>original?base:proposal?.poses||poses;
 const focus=()=>displayed()[frame];
 const title=s=>s.name.replace(/^\d+\s+/,'');
 const clock=f=>[Math.floor(f/(60*project.fps)),Math.floor(f/project.fps)%60,f%project.fps].map(two).join(':');
 
-// Each film owns one set of camera edits. Repeated clips share the same
-// live path, while matching shot numbers in other films remain independent.
+// Each source film owns one set of edits. Independent takes use the same
+// native geometry and base path, but never enter the film save map.
 let posterQueue=Promise.resolve();
+const posterRequests=new AbortController();
+window.addEventListener('pagehide',()=>posterRequests.abort());
 function registerFilm(info){
     const known=films.get(info.film);
     if(known){
@@ -96,17 +108,50 @@ function registerFilm(info){
     if(home)queuePosters(entry);
     return entry;
 }
+const takeHistory=new Map();
+function takeEntry(source,s,take,label){
+    const edits=take.edit?{[s.shot]:structuredClone(take.edit)}:{};
+    const saved=JSON.stringify(edits);
+    // Timeline Undo may have restored an older camera for this same ID.
+    let history=takeHistory.get(take.id);
+    if(history?.saved!==saved)history={saved,undo:[],redo:[]};
+    takeHistory.delete(take.id);
+    takeHistory.set(take.id,history);
+    if(takeHistory.size>24)takeHistory.delete(takeHistory.keys().next().value);
+    const option=new Option('', 'take:'+take.id);
+    const original=source.rail.get(s.shot),b=original.cloneNode(true);
+    const canvas=b.querySelector('canvas');
+    if(canvas)canvas.getContext('2d').drawImage(original.querySelector('canvas'),0,0);
+    b.querySelector('time').textContent='Independent camera';
+    const entry={...source,...history,take:{id:take.id,label},option,
+        project:{...source.project,edits},rail:new Map([[s.shot,b]])};
+    b.onclick=()=>select(s,0,entry);
+    return entry;
+}
+function flushTake(){
+    if(!active?.take||workspace==='sequence'||!dirty())return;
+    if(invalid>=0)throw Error('Correct the camera aim before leaving this take.');
+    sequence.setTake(active.take.id,edits[shot.shot]);
+    active.saved=JSON.stringify(edits);
+    takeHistory.get(active.take.id).saved=active.saved;
+}
 function activate(entry){
     if(active&&shot){active.selected=shot.shot;active.frame=frame}
+    if(active?.take)active.option.remove();
+    if(entry.take)$('cameraFilm').add(entry.option);
     active=entry;project=entry.project;edits=project.edits;
     cache.clear();bytes=0;loaded=-1;
     $('shots').replaceChildren(...entry.rail.values());
-    $('cameraFilm').value=project.film;
-    $('cameraFilm').title='Camera film · '+project.film;
+    $('cameraFilm').value=entry.option.value;
+    $('cameraFilm').hidden=films.size<2&&!entry.take;
+    $('cameraFilm').title=entry.take?'Independent camera · '+project.film:'Camera film · '+project.film;
     $('film').textContent=project.title||project.film;
-    $('filename').textContent=project.plan;
-    $('save').title='Save '+project.film+' camera path (⌘ S)';
-    $('shotCount').textContent=project.shots.length+'   ·   '+project.fps+' fps';
+    $('filename').textContent=entry.take?'the sequence, leaving the source camera unchanged':project.plan;
+    $('save').lastChild.textContent=entry.take?'Save take':'Save path';
+    $('save').title=entry.take?'Save this camera and the sequence (⌘ S)':'Save '+project.film+' camera path (⌘ S)';
+    $('reset').lastChild.textContent=entry.take?'Reset take':'Reset shot';
+    $('more').hidden=!!entry.take;
+    $('shotCount').textContent=(entry.take?entry.take.label:project.shots.length)+'   ·   '+project.fps+' fps';
 }
 const getShotThumb=(film,n)=>films.get(film||home.project.film)?.rail.get(n)?.querySelector('.thumb');
 function queuePosters(entry){
@@ -118,10 +163,12 @@ async function posters({project,rail,paths,prefix}){
     const tile=document.createElement('canvas');
     tile.width=192;tile.height=108;
     let renderer;
+    const {signal}=posterRequests;
     for(const s of project.shots){
+        if(signal.aborted)break;
         const thumb=rail.get(s.shot).querySelector('.thumb');
         try{
-            const response=await fetch('/api/'+prefix+'still/'+s.shot,{priority:'low'});
+            const response=await fetch('api/'+prefix+'still/'+s.shot,{priority:'low',signal});
             if(response.status===200){
                 const url=URL.createObjectURL(await response.blob());
                 const image=new Image();image.alt='';
@@ -129,15 +176,15 @@ async function posters({project,rail,paths,prefix}){
                 image.src=url;thumb.prepend(image);continue;
             }
             renderer??=createPreview(tile);
-            const path=paths.get(s.shot)||await request(prefix+'path/'+s.shot);
+            const path=paths.get(s.shot)||await request(prefix+'path/'+s.shot,{signal});
             paths.set(s.shot,path);
             const local=Math.floor(s.frames*.4);
-            renderer.setGeometry(await request(prefix+'mesh/'+(s.first+local),{},true));
+            renderer.setGeometry(await request(prefix+'mesh/'+(s.first+local),{signal},true));
             renderer.draw(path[local]);
             const poster=tile.cloneNode();
             poster.getContext('2d').drawImage(tile,0,0);
             thumb.prepend(poster);
-        }catch(error){console.warn('Shot poster unavailable',s.shot,error.message)}
+        }catch(error){if(!signal.aborted)console.warn('Shot poster unavailable',s.shot,error.message)}
     }
     renderer?.dispose();
 }
@@ -153,7 +200,10 @@ async function select(next,at=0,entry=active){
         const data=paths.get(next.shot)||await request(prefix+'path/'+next.shot);
         if(token!==version)return;
         paths.set(next.shot,data);
-        if(active!==entry)activate(entry);
+        if(active!==entry){
+            flushTake();
+            activate(entry);
+        }
         shot=next;base=data;frame=at;original=false;loaded=-1;loading=false;
         map.setMesh(null);
         // Internal cuts can switch coordinate systems within a single shot.
@@ -172,7 +222,7 @@ async function select(next,at=0,entry=active){
         document.querySelector('[data-plane='+plane+']').click();
     }catch(e){
         if(token!==version)return;
-        loading=false;$('cameraFilm').value=project.film;
+        loading=false;$('cameraFilm').value=active.option.value;
         $('loading').textContent=e.message;notify(e.message,true);
         if(shot){syncState();syncFrame();$('loading').hidden=true}
     }
@@ -186,14 +236,15 @@ function recalculate(){
 function syncState(){
     const {undo,redo}=active;
     $('cameraFilm').disabled=loading||frozen()||rendering||invalid>=0;
-    const changed=dirty();
-    const label=(changed?'• ':'')+project.film;
+    const changed=dirty()||!!active.take&&sequence.dirty();
+    document.body.classList.toggle('editingTake',!!active.take&&workspace!=='sequence');
+    const label=(changed?'• ':'')+(active.take?active.take.label+' · ':'')+project.film;
     if(active.option.text!==label)active.option.text=label;
     $('undo').disabled=!undo.length||loading||frozen();
     $('redo').disabled=!redo.length||loading||frozen();
-    $('save').disabled=saving||invalid>=0||loading||frozen();
+    $('save').disabled=saving||invalid>=0||loading||frozen()||!!active.take&&!changed;
     $('render').disabled=$('more').disabled=rendering||invalid>=0||loading||readOnly();
-    $('full').disabled=$('render').disabled;
+    $('full').disabled=$('render').disabled||!!active.take;
     $('reset').disabled=!edits[shot.shot]||readOnly();
     $('compare').setAttribute('aria-pressed',original);$('badge').hidden=!original;
     $('compare').disabled=frozen();
@@ -205,7 +256,7 @@ function syncState(){
     $('sequenceTab').disabled||=invalid>=0;
     $('backToCut').disabled=$('sequenceTab').disabled;
     $('status').classList.toggle('dirty',changed || invalid>=0);
-    $('status').textContent=director?.reviewing?'Review proposal':frozen()?'Asking assistant…':invalid>=0?'Invalid aim at frame '+invalid:rendering?'Rendering locally…':saving?'Saving…':changed?'Unsaved edits':project.revision?'Path saved':'C++ path';
+    $('status').textContent=director?.reviewing?'Review proposal':frozen()?'Asking assistant…':invalid>=0?'Invalid aim at frame '+invalid:rendering?'Rendering locally…':saving?'Saving…':changed?'Unsaved edits':active.take?'Take saved':project.revision?'Path saved':'C++ path';
 }
 function syncFrame(){
     if(!base || loading)return;
@@ -575,6 +626,11 @@ async function save(){
     end();saving=true;syncState();
     const owner=active,snapshot=JSON.stringify(edits);
     try{
+        if(owner.take){
+            flushTake();
+            await sequence.save();
+            return;
+        }
         const reply=await cameraPost('save',{edits,revision:project.revision});
         owner.saved=snapshot;owner.project.revision=reply.revision;
         owner.option.text=(dirty(owner)?'• ':'')+owner.project.film;
@@ -583,7 +639,7 @@ async function save(){
     finally{saving=false;syncState();if(workspace==='sequence')sequence.open()}
 }
 async function render(full){
-    if(rendering || !shot || invalid>=0 || loading || readOnly())return;
+    if(rendering || !shot || invalid>=0 || loading || readOnly() || full&&active.take)return;
     stop();end();rendering=true;syncState();
     $('render').textContent='Rendering…';
     try{
@@ -606,7 +662,7 @@ document.addEventListener('click',e=>{
 $('menu').onclick=()=>{document.body.classList.remove('wide');document.body.classList.toggle('railOpen')};
 $('closeRail').onclick=()=>document.body.classList.remove('railOpen');
 $('help').onclick=()=>{stop();$('tips').showModal()};
-window.onbeforeunload=e=>{if(unsaved()||frozen()||sequence?.dirty()){e.preventDefault();e.returnValue=true}};
+window.onbeforeunload=e=>{if(!projects?.leaving()&&(unsaved()||frozen()||sequence?.dirty()||projects?.dirty())){e.preventDefault();e.returnValue=true}};
 window.addEventListener('keydown',e=>{
     if(workspace==='sequence'||e.defaultPrevented||e.isComposing||e.altKey||document.querySelector('dialog[open]')||!base||loading)return;
     const key=e.key.toLowerCase();
@@ -631,25 +687,39 @@ window.addEventListener('keydown',e=>{
 
 $('cameraFilm').onchange=()=>{
     const entry=films.get($('cameraFilm').value);
+    if(!entry)return;
     select(entry.project.shots[entry.selected-1],entry.frame,entry);
 };
-function editCamera(film,n,at=0){
-    const entry=films.get(film||home.project.film),target=entry?.project.shots[n-1];
-    if(!target||target.shot!==n)return notify('Choose a live C++ shot first.',true);
-    if(workspace==='sequence')switchWorkspace('camera');
-    if(workspace!=='camera')return;
-    $('backToCut').hidden=false;
-    return select(target,clamp(Math.round(at),0,target.frames-1),entry);
-}
+function editCamera(target){switchWorkspace('camera',target)}
 $('backToCut').onclick=()=>switchWorkspace('sequence');
-function switchWorkspace(next){
+function switchWorkspace(next,target){
     if(next===workspace||frozen()||loading||!shot)return;
     stop();end();
-    if(workspace==='sequence')sequence.close();
+    let view;
+    if(workspace==='sequence'){
+        // Camera and Co-Director tabs also honor a selected duplicate. Never
+        // reopen the detached editor for a deleted, locked or reverted take.
+        target??=sequence.cameraTarget();
+        if(target?.blocked)return notify(target.blocked,true);
+        if(target){
+            const source=films.get(target.film),s=source?.project.shots[target.shot-1];
+            if(!s||s.shot!==target.shot)return notify('Choose a live C++ shot first.',true);
+            const entry=target.take?takeEntry(source,s,target.take,target.label):source;
+            view=[s,clamp(target.at,0,s.frames-1),entry];
+            $('backToCut').hidden=false;
+        }else if(active.take){
+            view=[shot,frame,films.get(project.film)];
+            notify('Opened the source camera. Select an unlocked live clip to edit its take.');
+        }
+        sequence.close();
+    }
+    if(next==='sequence'){
+        try{flushTake()}catch(e){notify(e.message,true);return}
+    }
     workspace=next;original=false;
     const cutting=next==='sequence',directing=next==='director';
     const banner=cutting?home.project:project;
-    $('film').textContent=banner.title||banner.film;
+    $('film').textContent=(cutting&&banner.workspace?.name)||banner.title||banner.film;
     document.body.classList.remove('wide','railOpen');
     document.body.classList.toggle('cutting',cutting);
     document.body.classList.toggle('directing',directing);
@@ -666,10 +736,11 @@ function switchWorkspace(next){
     $('cutRoom').hidden=!cutting;
     syncState();
     if(cutting)sequence.open();
+    else if(view)select(...view).then(resize);
     else{syncFrame();resize()}
 }
 async function setupWorkspaces(){
-    for(const name of ['director','sequence','edit_chat']){
+    for(const name of ['director','sequence','edit_chat','projects','help']){
         const css=document.createElement('link');
         css.rel='stylesheet';css.href=name+'.css';document.head.append(css);
     }
@@ -681,7 +752,7 @@ async function setupWorkspaces(){
     });
     director=setupDirector({
         project,post:cameraPost,notify,seek,stop,
-        context:()=>({film:project.film,id:shot.shot,frame,pose:focus(),poses,base,edit:edits[shot.shot]}),
+        context:()=>({film:project.film,take:active.take?.id,id:shot.shot,frame,pose:focus(),poses,base,edit:edits[shot.shot]}),
         redraw:()=>{syncState();director?.sync();drawTimeline()},
         play:(start,end)=>{seek(start);if(start<end)togglePlay(end)},
         review:take=>{proposal=take;syncState();syncFrame();map.fit()},
@@ -691,6 +762,21 @@ async function setupWorkspaces(){
         tab.onclick=()=>switchWorkspace(tab.id.slice(0,-3));
     }
     $('workspaces').hidden=false;
+    if(project.projects){
+        const [{setupProjects},{setupHelp}]=await Promise.all([import('./projects.mjs'),import('./help.mjs')]);
+        for(const info of project.workspaceFilms)registerFilm(info);
+        projects=setupProjects({
+            book:project.workspace,films,request,post,notify,sequence,
+            pause:()=>{stop();end();sequence.stop()},
+            busy:()=>frozen()||loading||saving||rendering||invalid>=0||sequence.busy(),
+            changed:()=>unsaved()||sequence.dirty(),
+            flush:flushTake,refresh:()=>{syncState();if(workspace==='sequence')sequence.open()},
+            beforeLeave:()=>posterRequests.abort(),mode:()=>active.take?'sequence':workspace
+        });
+        $('helpOpen').hidden=false;
+        $('helpOpen').addEventListener('click',()=>{stop();sequence.stop()});
+        setupHelp();
+    }
 }
 async function init(){
     try{
@@ -716,7 +802,15 @@ async function init(){
         for(const el of [viewer,$('timeline'),$('map')])observer.observe(el);
         await select(project.shots[project.selected-1]);
         queuePosters(home);
-        if(sequence&&location.hash==="#sequence")switchWorkspace("sequence");
+        function route(){
+            if(!sequence)return;
+            if(['#sequence','#tutorial'].includes(location.hash))switchWorkspace('sequence');
+            if(location.hash==='#tutorial'&&projects&&!document.querySelector('dialog[open]')){
+                $('helpOpen').click();$('helpRestart').click();
+                history.replaceState(null,'','#sequence');
+            }
+        }
+        window.addEventListener('hashchange',route);route();
     }catch(e){
         $('loading').textContent=e.message;$('title').textContent='Unable to open preview';
     }

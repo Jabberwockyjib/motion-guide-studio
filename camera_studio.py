@@ -18,6 +18,7 @@ import webbrowser
 import guide
 import mac_guide
 from studio_library import FilmLibrary, film_digest
+from studio_projects import Workspace, inventory, save_project
 
 UI = guide.root / "camera"
 BRIDGE = UI / "bridge.cpp"
@@ -32,14 +33,15 @@ def settings():
 ASSETS = {"": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
           **{name: (name, "text/javascript") for name in
              ["preview.js", "studio.js", "path.mjs", "map.js", "layout.js",
-              "director.mjs", "sequence.mjs", "tracks.mjs", "program.mjs", "edit_chat.mjs"]},
+              "director.mjs", "sequence.mjs", "tracks.mjs", "program.mjs", "edit_chat.mjs", "projects.mjs", "help.mjs"]},
+          "projects.css": ("projects.css", "text/css"), "help.css": ("help.css", "text/css"),
           "edit_chat.css": ("edit_chat.css", "text/css"),
           "director.css": ("director.css", "text/css"), "sequence.css": ("sequence.css", "text/css")}
 
 
-def build_bridge(name, backend):
+def build_bridge(name, backend, folder=None):
     """Reuse the original renderer and shader, with a separate camera-aware entry point."""
-    program, meta = mac_guide.build(name, backend)
+    program, meta = mac_guide.build(name, backend, folder)
     home = program.parent
     target = home / (program.name + "-camera-" + guide.digest(BRIDGE)[:16])
     if not target.is_file():
@@ -49,7 +51,7 @@ def build_bridge(name, backend):
         with tempfile.TemporaryDirectory(dir=home) as tmp:
             output = Path(tmp) / target.name
             sp.run([*compiler, *mac_guide.FLAGS, '-DCAMERA_FILM="film.cpp"',
-                    "-I", guide.namecheck(name), BRIDGE, home / (backend + ".o"),
+                    "-I", folder or guide.namecheck(name), BRIDGE, home / (backend + ".o"),
                     *libraries, "-o", output], check=True)
             output.replace(target)
     meta.update(film_exe_sha256=guide.digest(target), camera_bridge=guide.digest(BRIDGE))
@@ -163,17 +165,19 @@ def validate_layout(layout, panels=PANELS):
 
 
 class Project:
-    def __init__(self, name, renderer="auto", plan=None, layout_path=None):
+    def __init__(self, name, renderer="auto", plan=None, layout_path=None, workspace=None):
         self.name = name
         self.renderer = renderer
-        self.plan = plan or guide.namecheck(name) / "camera-path.json"
+        self.folder = workspace.film_folder(name) if workspace else guide.namecheck(name)
+        self.exports = (workspace.path / "Exports" if workspace else guide.out) / name
+        self.plan = plan or self.folder / "camera-path.json"
         self.layout_path = layout_path or guide.cache / "studio-layout.json"
         try:
-            self.target, self.meta = build_bridge(name, "cpu" if renderer == "cpu" else "metal")
+            self.target, self.meta = build_bridge(name, "cpu" if renderer == "cpu" else "metal", self.folder)
         except RuntimeError as error:
             if renderer != "auto" or "Metal unavailable:" not in str(error):
                 raise
-            self.target, self.meta = build_bridge(name, "cpu")
+            self.target, self.meta = build_bridge(name, "cpu", self.folder)
         local = settings()
         self.preferences = local if local.get("film") == name else {}
         self.shots = {str(s["shot"]): s for s in self.meta["shots"]}
@@ -182,8 +186,7 @@ class Project:
         self.outputs = {}
 
     def check_source(self):
-        folder = guide.namecheck(self.name)
-        source = film_digest(folder)
+        source = film_digest(self.folder)
         if source != self.signature["source"]:
             raise ValueError("Film source changed. Restart Camera Studio to load the new motion.")
 
@@ -268,7 +271,7 @@ class Project:
         self.check_source()
         table = self.table(edits)
         stem = ("shot-%02d" % shot if shot else "film") + datetime.now().strftime("-%Y%m%d-%H%M%S-%f")
-        output = destination or guide.out / self.name / "camera-takes" / (stem + ".mp4")
+        output = destination or self.exports / "camera-takes" / (stem + ".mp4")
         snapshot = dict(self.signature, shots=edits)
         with tempfile.TemporaryDirectory(dir=guide.cache) as tmp:
             path = Path(tmp) / "overrides.txt"
@@ -281,7 +284,7 @@ class Project:
             except RuntimeError as e:
                 if self.renderer != "auto" or "Metal unavailable:" not in str(e):
                     raise
-                target, meta = build_bridge(self.name, "cpu")
+                target, meta = build_bridge(self.name, "cpu", self.folder)
                 if meta["film_source"] != self.signature["source"]:
                     raise ValueError("Film changed. Restart Camera Studio.")
                 render(target, meta)
@@ -291,7 +294,7 @@ class Project:
     def still(self, shot):
         if shot not in self.shots:
             raise ValueError("Unknown shot.")
-        poster = guide.out / self.name / "stills" / ("%02d.jpg" % int(shot))
+        poster = self.exports / "stills" / ("%02d.jpg" % int(shot))
         return poster.read_bytes() if poster.is_file() and not poster.is_symlink() else b""
 
 
@@ -303,13 +306,34 @@ def camera_info(project, start=1):
                 cuts=project.preferences.get("cuts", {}), plan=str(project.plan.relative_to(guide.root)))
 
 
-def handler_for(project, start):
+def handler_for(project, start, workspace=None, sessions=None):
     from studio_director import Director
     from studio_edit import EditDirector
     from studio_sequence import MAX_UPLOAD, Sequence
 
-    library = FilmLibrary(project, Project)
+    sessions = {} if sessions is None else sessions
+    build = lambda name, renderer: Project(name, renderer, workspace=workspace)
+    library = FilmLibrary(project, build, workspace)
     director, sequence = Director(project), Sequence(project, library=library)
+    if workspace:
+        workspace.configure(sequence)
+        for name in workspace.read()[0]["films"]:
+            if name != project.name:
+                library.link(name)
+    else:
+        sequence.originals = sequence.folder / "Originals"
+
+    def open_project(key):
+        # Only an explicit same-origin POST or the command-line launcher can
+        # start local code. A GET for an unknown project never triggers a build.
+        book = Workspace(key)
+        manifest = book.verify()
+        if key not in sessions:
+            other = Project(manifest["film"], project.renderer, workspace=book)
+            other.read()
+            sessions[key] = handler_for(other, 1, book, sessions)
+        return {"url": "/p/" + key + "/"}
+
     editor = EditDirector(project, sequence)
     # A second tab must not start another provider request or a competing GPU export.
     directing, rendering = threading.Lock(), threading.Lock()
@@ -374,6 +398,14 @@ def handler_for(project, start):
                 self.close_connection = True
                 return self.send(b"", code=403)
             url = self.path.split("?")[0].lstrip("/")
+            match = re.fullmatch(r"p/([a-z0-9_-]{1,64})/(.*)", url)
+            if match:
+                if match[1] not in sessions:
+                    return self.send(b"", code=404)
+                return sessions[match[1]].route(self, match[2], host)
+            return self.route(url, host)
+
+        def route(self, url, host):
             # Linked projects expose camera operations only. Their own timelines,
             # media bins and layouts stay independent of the current sequence.
             linked = re.fullmatch(r"api/films/([a-z0-9_-]{1,50})/((?:mesh|path|still)/[0-9]+|"
@@ -388,9 +420,14 @@ def handler_for(project, start):
                 if url == "api/project":
                     return self.send(json_bytes(dict(camera_info(project, start),
                         providers=director.providers(), sequence=True, multitrack=True, library=True,
+                        workspace=workspace.info() if workspace else None,
+                        workspaceFilms=[camera_info(p) for p in list(library.loaded.values())] if workspace else [],
+                        projects=True,
                         sequenceLayout=project.layout(sequence=True),
                         sequenceCompact=project.layout(sequence=True, compact=True),
                         layout=project.layout())))
+                if url == "api/projects":
+                    return self.send(json_bytes(inventory(project, sequence, workspace)))
                 if url == "api/films":
                     return self.send(json_bytes({"films": library.names()}))
                 m = re.fullmatch(r"api/(path|mesh|still)/(\d+)", url)
@@ -405,6 +442,8 @@ def handler_for(project, start):
                 if url == "api/timeline":
                     result = sequence.read_timeline()
                     names = sorted({c["film"] for t in result["tracks"] for c in t["clips"] if "film" in c})
+                    if workspace:
+                        names = sorted(set(names).union(library.loaded))
                     result["films"] = [camera_info(library.get(name)) for name in names]
                     return self.send(json_bytes(result))
                 if re.fullmatch(r"audio/[0-9a-f]{32}", url):
@@ -420,20 +459,41 @@ def handler_for(project, start):
                 if self.headers.get("Origin") != "http://" + host or self.headers.get("Transfer-Encoding"):
                     self.close_connection = True
                     return self.send(b"", code=403)
+                if url == "api/projects/reference" and workspace:
+                    self.close_connection = True
+                    if self.headers.get_content_type() != "application/octet-stream":
+                        raise ValueError("Choose a local reference file.")
+                    workspace.add_reference(self.rfile, n, unquote(self.headers.get("X-Filename", "")))
+                    return self.send(json_bytes({"ok": True}))
                 if url == "api/sequence/import":
                     self.close_connection = True
                     if self.headers.get_content_type() != "application/octet-stream" or not 0 < n <= MAX_UPLOAD:
                         return self.send(json_bytes({"error": "Choose a nonempty media file up to 512 MiB."}), code=400)
                     name = unquote(self.headers.get("X-Filename", ""))
                     return self.send(json_bytes(sequence.upload(self.rfile, n, name)))
-                if self.headers.get_content_type() != "application/json" or not 0 < n <= 4_000_000:
+                limit = 24_000_000 if url == "api/projects/save" else 4_000_000
+                if self.headers.get_content_type() != "application/json" or not 0 < n <= limit:
                     self.close_connection = True
                     return self.send(b"", code=403)
                 data = json.loads(self.rfile.read(n))
                 if not isinstance(data, dict):
                     raise ValueError("Expected a JSON object.")
+                if url == "api/projects/open":
+                    return self.send(json_bytes(open_project(data["id"])))
+                if url == "api/projects/save":
+                    saved = save_project(project, sequence, library, workspace, data)
+                    if not workspace or workspace.key != saved["id"]:
+                        saved.update(open_project(saved["id"]))
+                    return self.send(json_bytes(saved))
+                if url == "api/projects/folder" and workspace and sys.platform == "darwin":
+                    sp.run(["/usr/bin/open", str(workspace.path)], check=True)
+                    return self.send(json_bytes({"ok": True}))
                 if url == "api/films/link":
-                    return self.send(json_bytes(camera_info(library.link(data["film"]))))
+                    owner = library.link(data["film"])
+                    info = camera_info(owner)
+                    if workspace:
+                        info["bookUpdate"] = workspace.register(owner)
+                    return self.send(json_bytes(info))
                 if url == "api/timeline/save":
                     return self.send(json_bytes(sequence.save_timeline(data["tracks"], data["master"], data["revision"])))
                 if url == "api/timeline/layout":
@@ -482,7 +542,7 @@ def handler_for(project, start):
                                 project.outputs[path.name] = path
                     finally:
                         rendering.release()
-                    return self.send(json_bytes({"url": "/movies/" + path.name, "path": str(path)}))
+                    return self.send(json_bytes({"url": "movies/" + path.name, "path": str(path)}))
             self.send(b"", code=404)
 
         def do_GET(self):
@@ -495,6 +555,8 @@ def handler_for(project, start):
                 self.send(json_bytes({"error": str(e)}), code=400)
 
         do_POST = do_GET
+    if workspace:
+        sessions[workspace.key] = Handler
     return Handler
 
 
@@ -502,6 +564,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("film", nargs="?", default=settings().get("film", DEFAULT))
     parser.add_argument("--shot", type=int, help="Open or render this shot (1-based)")
+    parser.add_argument("--project", help="Open a trusted project folder from Projects/")
     parser.add_argument("--sequence", action="store_true", help="Open the Sequence workspace")
     parser.add_argument("--port", type=int, default=0, help="Loopback port (default chooses a free port)")
     parser.add_argument("--no-open", action="store_true")
@@ -513,7 +576,10 @@ def main():
         parser.error("--sequence opens the editor and cannot be used with --render")
     if args.out and not args.render:
         parser.error("--out requires --render")
-    project = Project(args.film, args.renderer)
+    workspace = Workspace(args.project) if args.project else None
+    if workspace:
+        args.film = workspace.verify()["film"]
+    project = Project(args.film, args.renderer, workspace=workspace)
     if args.shot is not None and str(args.shot) not in project.shots:
         parser.error("Shot outside film")
     if args.render:
@@ -525,7 +591,7 @@ def main():
     start = args.shot or project.preferences.get("shot", 1)
     if type(start) != int or str(start) not in project.shots:
         parser.error("Choose an existing shot in camera-studio.local.json")
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(project, start)) as server:
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(project, start, workspace)) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         if args.sequence:
             url += "#sequence"

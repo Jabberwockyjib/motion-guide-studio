@@ -33,6 +33,46 @@ class LinkedValidation(unittest.TestCase):
         self.clip = dict(film="other", source="b" * 64, shot=1, start=12, end=20)
         self.tracks = migrate([self.clip, self.clip])
 
+    def test_take_identity_and_live_sources_only(self):
+        s = self.sequence
+        live = dict(shot=1, start=0, end=2)
+        take = dict(id="c" * 32, edit=None)
+        for invalid in [None, [], {}, dict(id=take["id"]), dict(edit=None),
+                        dict(take, other=True), dict(take, id="C" * 32), dict(take, id=1),
+                        dict(take, id="a" * 33), dict(take, id="a" * 31)]:
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "take ID"):
+                s.save_timeline(migrate([dict(live, take=invalid)]), 1, "")
+        v1, _ = migrate([dict(live, take=take)])
+        v2, _ = migrate([dict(self.clip, take=take)])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            s.validate_timeline([v1, dict(v2, id="v2", mute=True)], 1, {})
+        media = {take["id"]: dict(kind="video", audio=True, frames=8)}
+        for t in migrate([]):
+            t["clips"] = [dict(at=0, start=0, end=2, media=take["id"], take=take)]
+            with self.assertRaisesRegex(ValueError, "live C"):
+                s.validate_timeline([t], 1, media)
+        self.assertFalse(s.plan.exists())
+
+    def test_take_edits_are_validated_against_their_own_shot(self):
+        s = self.sequence
+        pose = [1, 2, 3, 0, 0, 0, 35, 0]
+        for owner in (s.project, self.other):
+            shot = owner.shots["1"]
+            shot["first"] = 0
+            owner.path.return_value = [pose] * shot["frames"]
+            owner.table = Project.table.__get__(owner)
+        edit = {"keys": {"21": pose}}
+        clip = dict(self.clip, take=dict(id="d" * 32, edit=edit))
+        tracks = migrate([clip])
+        rev = s.save_timeline(tracks, 1, "")["revision"]
+        self.assertEqual(s.read_timeline()["tracks"], tracks)
+        self.assertFalse(s.project.plan.exists())
+        for invalid in [edit, False, [], {}, {"keys": {"1": []}}, {"keys": {}, "extra": 1}]:
+            bad = dict(shot=1, start=0, end=2, take=dict(id="e" * 32, edit=invalid))
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                s.save_timeline(migrate([bad]), 1, rev)
+        self.assertEqual(s.read_timeline()["revision"], rev)
+
     def test_distinct_shot_bounds_and_persistence(self):
         seq = self.sequence
         seq.validate_timeline(self.tracks, 1, {})
@@ -101,6 +141,50 @@ def distance(a, b):
 
 @unittest.skipUnless(sys.platform == "darwin", "Studio uses the Mac compiler")
 class LinkedRender(unittest.TestCase):
+    def test_independent_cameras_round_trip_and_render_different_frames(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        host = Project("starter", renderer="cpu", plan=root / "host.json")
+        other = Project("coast", renderer="cpu", plan=root / "other.json")
+        library = Mock()
+        library.resolve.return_value = other
+        seq = Sequence(host, library)
+        seq.folder = root / "imports"
+
+        def lens(owner, mm):
+            pose = owner.path("1")[16][:]
+            pose[6] = mm
+            return {"keys": {"16": pose}, "ease": "smooth"}
+
+        base = dict(shot=1, start=16, end=18)
+        linked = dict(base, film=other.name, source=other.signature["source"])
+        original = {"1": lens(host, 26)}
+        edited = {"1": lens(other, 24)}
+        host.save(original, "")
+        other.save(edited, "")
+        tracks = migrate([base, dict(base, take=dict(id="1"*32, edit=lens(host, 60))),
+                          dict(base, take=dict(id="2"*32, edit=None)), base,
+                          linked, dict(linked, take=dict(id="3"*32, edit=lens(other, 70))), linked])
+        seq.save_timeline(tracks, 1, "")
+        saved = seq.read_timeline()
+        self.assertEqual(saved["tracks"], tracks)
+        with patch.object(guide, "out", root):
+            movie = seq.export_timeline(saved["tracks"], 1, original, {"coast": edited})
+        self.assertEqual(host.read()[0], original)
+        self.assertEqual(other.read()[0], edited)
+        record = json.loads(movie.with_suffix(".json").read_text())
+        self.assertEqual(record["tracks"], tracks)
+        self.assertEqual(record["camera_plan"]["shots"], original)
+        self.assertEqual(record["linked_camera_plans"]["coast"]["shots"], edited)
+        self.assertEqual(record["mp4_sha256"], guide.digest(movie))
+        pictures = frames(movie)
+        self.assertEqual(len(pictures), 14)
+        for a, b in [(0, 2), (0, 4), (2, 4), (8, 10)]:
+            self.assertGreater(distance(pictures[a], pictures[b]), 3)
+        for a, b in [(0, 6), (8, 12)]:
+            self.assertLess(distance(pictures[a], pictures[b]), 2)
+
     def test_two_cpp_films_reusing_shot_one_and_camera_edits(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

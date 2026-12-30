@@ -126,6 +126,8 @@ class TimelineTest(unittest.TestCase):
             self.assertAlmostEqual(abs(buf[i * 4000 + 1]), 4000 if i < 8 else 0, delta=2)
 
     def test_layered_export_and_transition_handles(self):
+        self.seq.originals = self.root / "Project" / "Originals"
+        self.seq.export_folder = self.root / "Project" / "Exports"
         src = self.root / "bars.mov"
         sp.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                 "color=red:s=160x90:r=24:d=0.16[r];color=lime:s=160x90:r=24:d=0.16[g];"
@@ -134,6 +136,8 @@ class TimelineTest(unittest.TestCase):
                check=True)
         with src.open("rb") as stream:
             item = self.seq.upload(stream, src.stat().st_size, src.name)
+        original = self.seq.originals / "Video" / item["id"] / src.name
+        self.assertEqual(original.read_bytes(), src.read_bytes())
         self.assertEqual((item["kind"], item["audio"], item["frames"]), ("video", True, 12))
         with wave.open(str(self.seq.audio_path(item["id"])), "rb") as audio:
             self.assertEqual(audio.getnframes(), 24000)
@@ -148,9 +152,12 @@ class TimelineTest(unittest.TestCase):
         overlay = dict(v, id="v2", clips=[angle(14, 8, 2, opacity=.5),
                                          angle(17, 0, 2, transition="dissolve", duration=2)])
         a["clips"] = [dict(media=self.sound()["id"], at=0, start=12, end=31, fadeIn=1)]
+        pulse = self.seq.originals / "Audio" / a["clips"][0]["media"] / "Pulses.wav"
+        self.assertEqual(pulse.read_bytes()[:4], b"RIFF")
         tracks = [v, overlay, a, dict(a, id="a2", clips=[angle(2, 0, 12)])]
         with patch.object(guide, "out", self.root):
             movie = self.seq.export_timeline(tracks, .75, {})
+        self.assertEqual(movie.parent, self.seq.export_folder)
         record = json.loads(movie.with_suffix(".json").read_text())
         self.assertEqual(record["tracks"], tracks)
         self.assertEqual(record["frames"], 19)

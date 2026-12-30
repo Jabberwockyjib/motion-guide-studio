@@ -19,6 +19,10 @@ python3 camera_studio.py coast
 
 You can also double-click **Camera Studio.command** in Finder. Keep Terminal open while you work. The editor runs on your Mac in a browser with WebGL 2. No install script, API key, AI account or video credits are needed. Only run films from sources you trust, since each film contains executable C++.
 
+**Learn in the editor.** Press **?** and choose **Start tutorial**. [Cut to a second angle](docs/EDITING.md#cut-to-a-second-camera) by selecting a C++ clip in Sequence, pressing **Command-D** and editing the copy’s camera independently.
+
+**Keep the production together.** Use [Projects → Save project](docs/EDITING.md#save-a-project) to collect your C++ films, camera paths, timeline, media, prompts and renders. Add scripts and visual references in Files. Reopen from Projects or double-click **Open Project.command**.
+
 **Try a move.** Select **Approach the cape**, scrub to the middle of the shot and drag the preview to orbit the lighthouse. Drag the cyan camera or gold target below the picture. Press Space to play and C to compare the original. **Save path** stores your changes separately. **Render shot** creates a new MP4. Its arrow menu exports the full guide.
 
 **Direct the shot.** Press **O** for Orbit, **P** for Pan or **D** for Dolly. Choose from six timing curves for the shot or one move between keys. Drag panel headers to rearrange the workspace and dividers to resize it. [Explore timing and layout controls](docs/CAMERA.md#time-a-move-between-keys).

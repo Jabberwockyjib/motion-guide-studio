@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 import re
+import uuid
 
 from studio_director import run_model
 
@@ -75,6 +76,8 @@ def split(clip, frame):
         raise ValueError("Split inside the clip at a timeline frame.")
     source = clip["start"] + frame - clip["at"]
     tail = dict(clip, at=frame, start=source)
+    if "take" in clip:
+        tail["take"] = dict(id=uuid.uuid4().hex, edit=deepcopy(clip["take"]["edit"]))
     clip["end"] = source
     for field in ("transition", "duration", "fadeIn"):
         tail.pop(field, None)

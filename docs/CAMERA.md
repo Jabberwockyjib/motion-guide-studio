@@ -2,7 +2,7 @@
 
 Camera Studio is an optional Mac editor for C++ Motion Guide. You can start with a camera move from a prompt, edit it by hand and render a new take. The original scene and the usual command line still work on their own.
 
-Double-click a live C++ clip in [Sequence](EDITING.md#edit-cameras-across-c-films) to go directly to its source camera. Use the film picker to switch cameras and **Back to cut** to see your changes.
+Double-click a live C++ clip in [Sequence](EDITING.md#edit-cameras-across-c-films) to open its camera. For an independent camera, select a live clip, press **Command-D** and double-click the copy. **Save take** stores that angle with the cut. Use the film picker to switch cameras and **Back to cut** to see your changes.
 
 See [Co-Director and Sequence](EDITING.md) for AI camera proposals, editing chat, video layers, transitions and stereo mixing.
 
@@ -38,7 +38,9 @@ A local web server opens your browser. Keep its Terminal open while you work. Pr
 | K | Add or remove a key at the current frame |
 | C / G / F | Compare original / grid / expand preview |
 | Command-Z / Shift-Command-Z | Undo / redo |
-| Command-S | Save the path |
+| Command-S | Save the current path or the independent take with its cut |
+| Shift-Command-S | Open [Projects](EDITING.md#save-a-project) to save everything together |
+| ? | Open Help or start the [tutorial](EDITING.md#take-the-guided-tour) |
 
 ## Time a move between keys
 

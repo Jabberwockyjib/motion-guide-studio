@@ -12,10 +12,14 @@ def digest(p):
     with p.open('rb') as src:
         for chunk in iter(lambda:src.read(1048576),b''):h.update(chunk)
     return h.hexdigest()
-def key(files):
+def key(files, film_folder=None):
     h=hashlib.sha256()
-    for path in sorted(files):
-        h.update(path.relative_to(root).as_posix().encode()+b'\0')
+    def logical(path):
+        # A saved project's private copy has the same logical film path.
+        return (films / film_folder.name / path.relative_to(film_folder)
+                if film_folder and film_folder in path.parents else path)
+    for path in sorted(files,key=logical):
+        h.update(logical(path).relative_to(root).as_posix().encode()+b'\0')
         h.update(bytes.fromhex(digest(path)))
     return h.hexdigest()
 def namecheck(name):

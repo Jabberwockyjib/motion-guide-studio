@@ -67,8 +67,8 @@ def obj_flags(backend):
     return ["-fobjc-arc"] if backend == "metal" else []
 
 
-def build(name, backend):
-    folder = guide.namecheck(name)
+def build(name, backend, folder=None):
+    folder = folder or guide.namecheck(name)
     source = folder / "film.cpp"
     if not source.is_file():
         raise ValueError("Unknown film. Try python3 mac_guide.py --list")
@@ -94,7 +94,7 @@ def build(name, backend):
                 tmp.replace(cached)
     sources = [p for p in folder.rglob("*") if p.is_file()
                and p.suffix.lower() in (".cpp", ".h", ".hpp", ".inc", ".inl", ".hxx")]
-    film_hash = guide.key([*sources, guide.engine / "scene.hpp", guide.engine / "film.hpp"])
+    film_hash = guide.key([*sources, guide.engine / "scene.hpp", guide.engine / "film.hpp"], folder)
     obj = cache / (backend + ".o")
     target = cache / (name + "-" + film_hash[:16])
     record = dict(renderer=backend, engine_source=engine_hash, film_source=film_hash,

@@ -1,0 +1,68 @@
+/* The help center is modal. Its tutorial is a small, non-modal companion. */
+#helpCenter{
+    width:min(92vw,570px);max-width:none;max-height:min(86dvh,720px);padding:0;
+    background:var(--panel);border:1px solid #414955;box-shadow:0 24px 80px #0009
+}
+#helpCenter[open]{display:flex;flex-direction:column}
+#helpCenter::backdrop{background:#06090caa}
+.helpTop{flex:none;padding:17px 21px;border-bottom:1px solid var(--line)}
+.helpRow{display:flex;align-items:center;gap:8px}
+#helpTitle{margin:0 auto 0 0;font-size:19px;font-weight:600}
+#helpClose,#helpPause{color:var(--dim);margin-right:-6px}
+#helpClose:hover,#helpPause:hover{color:var(--ink)}
+.helpSearch{display:flex;align-items:center;gap:9px;background:#101317;border:1px solid #3c444f;border-radius:7px;
+    color:var(--dim);padding:0 10px;margin-top:12px}
+.helpSearch:focus-within{border-color:var(--accent)}
+#helpSearch{height:36px;flex:1;border:0;background:none;color:var(--ink);outline:none}
+#helpSearch::placeholder{color:var(--dim)}
+#helpBody{overflow:auto;padding:18px 21px 16px;scrollbar-width:thin;overscroll-behavior:contain}
+#helpIntro{background:linear-gradient(110deg,#1b373e,#1d2b34);padding:16px 17px;border:1px solid #34545f;
+    border-radius:9px;margin-bottom:20px}
+#helpIntro h2,#helpTour h2{font-size:15px;line-height:1.35;letter-spacing:-.15px}
+#helpIntro p,#helpTour p{margin:5px 0 13px;line-height:1.5}
+#helpIntro small{margin-left:auto;color:#94cfd9}
+#helpCenter button,#helpTour button{font-size:12px}
+#helpCenter .helpPrimary,#helpTour .helpPrimary{background:var(--accent);color:#0d2329;font-weight:600;padding:0 13px}
+#helpCenter .helpPrimary:hover,#helpTour .helpPrimary:hover{background:#a5eaf4}
+#helpCount{color:var(--dim);font-size:12px;letter-spacing:.1px;margin-bottom:6px}
+#helpTopics details{border-bottom:1px solid var(--line)}
+#helpTopics details:last-child{border-bottom:0}
+#helpTopics summary{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;
+    color:var(--ink);font-weight:520;padding:11px 0;list-style:none;line-height:1.35}
+#helpTopics summary::-webkit-details-marker{display:none}
+#helpTopics summary svg{width:14px;height:14px;color:var(--dim)}
+#helpTopics summary:hover,#helpTopics details[open] summary,#helpClear{color:var(--accent)}
+#helpTopics details[open] summary svg{transform:rotate(90deg);color:inherit}
+#helpTopics p{margin:0 14px 11px 0}
+#helpTopics p:last-child{margin-bottom:16px}
+#helpTopics b{color:var(--ink);font-weight:570}
+#helpTopics kbd{display:inline-block;white-space:nowrap;font:11px var(--mono);padding:2px 5px;border-radius:4px;
+    background:#252a31;color:var(--ink);border:1px solid #434b57}
+#helpTopics code{font:12px var(--mono)}
+#helpTour{
+    position:fixed;z-index:9;width:min(304px,100vw - 16px);max-height:calc(100dvh - 16px);
+    overflow:auto;overscroll-behavior:contain;padding:8px 15px 13px;background:#20252d;
+    border:1px solid #465461;box-shadow:0 10px 38px #0009;border-radius:10px
+}
+#helpTour .helpRow{gap:5px}
+#helpTour button{height:28px}
+#helpTour #helpPause{width:26px}
+#helpPause svg{width:15px}
+#helpReturn{margin-left:-8px;color:var(--accent)}
+#helpTour #helpProgress{margin-left:auto}
+#helpBar{height:3px;margin:5px 0 13px;border-radius:2px;
+    background:linear-gradient(to right,var(--accent) var(--complete),#39414c var(--complete))}
+#helpTour p{color:var(--text)}
+#helpNext{margin-left:auto}
+#helpBack{margin-left:-8px}
+#helpLocate{color:#aedce4}
+.helpFocus{outline:2px solid var(--gold)!important;outline-offset:-2px!important}
+@media(max-width:460px),(max-height:520px){
+    #helpCenter{width:calc(100vw - 18px);max-height:calc(100dvh - 18px)}
+    .helpTop,#helpBody{padding:11px 14px}
+    #helpIntro{padding:12px}
+    #helpIntro small{display:none}
+    #helpTour{padding:5px 12px 9px;font-size:12px}
+    #helpBar{margin:3px 0 8px}
+    #helpTour p{margin:3px 0 8px}
+}

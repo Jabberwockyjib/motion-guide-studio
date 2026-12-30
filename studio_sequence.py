@@ -66,6 +66,12 @@ def scalar(value, low=0, high=2):
     return type(value) in (int, float) and low <= value <= high
 
 
+def take_plan(clip):
+    """Use only this clip's camera. A null edit keeps the original C++ move."""
+    edit = clip["take"]["edit"]
+    return {} if edit is None else {str(clip["shot"]): edit}
+
+
 def normalize(source, folder, demuxer, filename, media_id, fps):
     # Force the container demuxer. No playlists, network requests, external MOV
     # data references, or user-controlled path arguments.
@@ -179,6 +185,15 @@ class Sequence:
                 raise ValueError("Could not decode this file. Check the format and duration.") from error
             record = tmp / "media.json"
             record.write_text(json.dumps(item), encoding="utf-8")
+            if getattr(self, "originals", None):
+                # Preserve the original bytes in addition to the editing copies.
+                # An ID per import lets users keep files with the same name.
+                group = self.originals / ("Video" if item["kind"] == "video" else "Audio")
+                if self.originals.is_symlink() or group.is_symlink():
+                    raise ValueError("Choose an originals folder inside the project.")
+                folder = group / media_id
+                folder.mkdir(parents=True)
+                source.replace(folder / filename)
             if item["kind"] == "video":
                 (tmp / "movie.mp4").replace(self.folder / (media_id + ".mp4"))
             if item["audio"]:
@@ -222,6 +237,7 @@ class Sequence:
         if (type(clip.get("start")) != int or type(clip.get("end")) != int
                 or not 0 <= clip["start"] < clip["end"] <= source["frames"]):
             raise ValueError("Clip range outside the source.")
+        return project if "shot" in clip else None
 
     def validate(self, clips, media):
         if not isinstance(clips, list) or len(clips) > MAX_CLIPS:
@@ -238,6 +254,7 @@ class Sequence:
             raise ValueError("Master gain must be between 0 and 2.")
         linked = {}
         identifiers = set()
+        takes = set()
         total, audio_seen = 0, False
         for track in tracks:
             if not isinstance(track, dict) or track.keys() != {
@@ -263,9 +280,17 @@ class Sequence:
             for clip in track["clips"]:
                 if not isinstance(clip, dict) or not clip.keys() <= {
                         "at", "start", "end", "shot", "film", "source", "media", "gain", "opacity",
-                        "transition", "duration", "fadeIn", "fadeOut"}:
+                        "transition", "duration", "fadeIn", "fadeOut", "take"}:
                     raise ValueError("Invalid clip fields.")
-                self._source(clip, kind, media, linked)
+                owner = self._source(clip, kind, media, linked)
+                if "take" in clip:
+                    take = clip["take"]
+                    if (owner is None or not isinstance(take, dict) or take.keys() != {"id", "edit"}
+                            or not isinstance(take["id"], str) or not re.fullmatch("[0-9a-f]{32}", take["id"])
+                            or take["id"] in takes):
+                        raise ValueError("Each independent camera needs a live C++ shot and a unique take ID.")
+                    takes.add(take["id"])
+                    owner.table(take_plan(clip))
                 if type(clip.get("at")) != int or clip["at"] < cursor:
                     raise ValueError("Sort clips by start frame without overlapping on a track.")
                 cursor = finish(clip)
@@ -378,7 +403,7 @@ class Sequence:
             raise ValueError("Add a clip before exporting.")
         frames = max(map(finish, clips))
         self.project.table(edits)
-        folder = guide.out / self.project.name / "camera-takes"
+        folder = getattr(self, "export_folder", None) or guide.out / self.project.name / "camera-takes"
         folder.mkdir(parents=True, exist_ok=True)
         output = folder / datetime.now().strftime("sequence-%Y%m%d-%H%M%S-%f.mp4")
         if output.exists() or output.with_suffix(".json").exists():
@@ -400,6 +425,8 @@ class Sequence:
                         project = copy.copy(owner)
                         project.outputs = {}
                         shot = clip["shot"]
+                        if "take" in clip:
+                            camera = take_plan(clip)
                         path = project.export(camera, shot=shot, destination=tmp / f"angle-{len(sources)}.mp4")
                         sources[key] = path, project.shots[str(shot)]["frames"]
             picture, movie = tmp / "picture.mp4", tmp / "sequence.mp4"

@@ -8,7 +8,7 @@ import guide
 def film_digest(folder):
     sources = [p for p in folder.rglob("*") if p.is_file()
                and p.suffix.lower() in (".cpp", ".h", ".hpp", ".inc", ".inl", ".hxx")]
-    return guide.key([*sources, guide.engine / "scene.hpp", guide.engine / "film.hpp"])
+    return guide.key([*sources, guide.engine / "scene.hpp", guide.engine / "film.hpp"], folder)
 
 
 class FilmLibrary:
@@ -17,7 +17,8 @@ class FilmLibrary:
     Opening a saved timeline may only rebuild a film revision this user already
     linked locally. A new checkout or a new source digest requires a manual link.
     """
-    def __init__(self, host, build):
+    def __init__(self, host, build, workspace=None):
+        self.workspace = workspace
         self.host = host
         self.build = build
         self.loaded = {}
@@ -28,6 +29,8 @@ class FilmLibrary:
         if not isinstance(name, str) or name == self.host.name:
             raise ValueError("Choose another C++ film.")
         folder = guide.namecheck(name)
+        if self.workspace:
+            folder = self.workspace.film_folder(name, fallback=True)
         entry = folder / "film.cpp"
         if folder.is_symlink() or entry.is_symlink() or not entry.is_file():
             raise ValueError(f"Missing local source films/{name}/film.cpp.")
@@ -35,13 +38,16 @@ class FilmLibrary:
 
     def names(self):
         available = []
-        for folder in sorted(guide.films.iterdir()):
+        folders = set(guide.films.glob("*"))
+        if self.workspace:
+            folders.update((self.workspace.path / "films").iterdir())
+        for folder in sorted(folders):
             try:
                 self._folder(folder.name)
                 available.append(folder.name)
             except ValueError:
                 continue
-        return available
+        return sorted(set(available))
 
     def _load(self, name, digest):
         if name in self.loaded:
@@ -61,6 +67,8 @@ class FilmLibrary:
         """The explicit Link film action authorizes one local C++ revision."""
         with self.mutex:
             digest = film_digest(self._folder(name))
+            if self.workspace:
+                self.workspace.capture(name, digest)
             candidate = self._load(name, digest)
             self.approved.mkdir(parents=True, exist_ok=True)
             (self.approved / digest).touch(exist_ok=True)

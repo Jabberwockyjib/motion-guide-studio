@@ -123,6 +123,23 @@ class EditTest(unittest.TestCase):
         self.assertEqual(sound["clips"][0], dict(media=self.uid, at=0, start=0, end=24, fadeIn=24))
         self.assertEqual(sound["clips"][1], dict(media=self.uid, at=24, start=24, end=72, fadeOut=40))
 
+    def test_take_survives_edit_and_split_without_sending_camera_data(self):
+        take = dict(id="c"*32, edit={"keys": {"72": [1, 2, 3, 0, 0, 0, 47.125, 0]}})
+        self.data["tracks"][0]["clips"][1]["take"] = take
+        brief = self.director.brief(self.data)["prompt"]
+        for secret in (take["id"], "47.125", '"take"', '"keys"'):
+            self.assertNotIn(secret, brief)
+        moved = self.manual(dict(op="clip", track="v1", index=1, to="v2", at=2))
+        self.assertEqual(moved["tracks"][1]["clips"][0]["take"], take)
+        result = self.manual(dict(op="split", track="v1", index=1, frame=36))
+        _, left, right = result["tracks"][0]["clips"]
+        self.assertEqual(left["take"], take)
+        self.assertNotEqual(right["take"]["id"], take["id"])
+        self.assertEqual(right["take"]["edit"], take["edit"])
+        self.assertIsNot(left["take"]["edit"], right["take"]["edit"])
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            self.manual(dict(op="clip", track="v1", index=1, take=take))
+
     def test_answer_without_a_proposal(self):
         self.assertEqual(self.manual(), dict(summary="Proposal", changes=[], master=1, tracks=self.data["tracks"]))
 

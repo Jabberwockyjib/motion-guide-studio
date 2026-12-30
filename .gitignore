@@ -17,3 +17,4 @@ __pycache__/
 /camera-studio.local.json
 /films/*/camera-path.json
 /films/*/timeline.json
+/Projects/

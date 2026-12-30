@@ -1,6 +1,6 @@
 // Sequence frames are zero based. A clip includes its start and excludes its end.
 // The inspector shows the last visible frame so a user can set Out on a picture.
-import {bounds,cut,endOf,hit,insert,keyOf,move,newTrack,ordered,range,retime,snap,split,swap,tail,total,writable} from './tracks.mjs';
+import {bounds,cut,duplicate,endOf,hit,insert,keyOf,move,newTrack,ordered,range,retime,snap,split,swap,tail,total} from './tracks.mjs';
 
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const length=c=>c.end-c.start;
@@ -181,7 +181,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
     const $=name=>document.getElementById('seq'+name);
     const fps=project.fps;
     const clock=f=>[Math.floor(f/60/fps),Math.floor(f/fps)%60,f%fps].map(pad).join(':');
-    const sources=new Map(),marks=new Map(),undo=[],redo=[];
+    const sources=new Map(),marks=new Map(),takeNames=new Map(),undo=[],redo=[];
     let active=false,ready=false,opening=false,saving=false,rendering=false,warning='',revision='',saved='';
     let data={tracks:[],master:1},tid,index=-1,frame=0,watch=null,sourceFrame=0,zoom=1,px=1,gutter=0;
     let animation=0,gesture,review,chat,ripple=true,importing=false,returnPoint;
@@ -238,7 +238,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         const top=src?null:ordered(tracks).find(t=>t.kind==='video'&&!t.mute&&hit(t,frame)>=0&&
             (!tracks.some(v=>v.kind==='video'&&v.solo)||t.solo));
         const c=top?.clips[hit(top,frame)];
-        $('Title').textContent=src?.name||(c?source(c).name:project.title);
+        $('Title').textContent=src?.name||(c?source(c).name+(c.take?' · '+takeNames.get(c.take.id):''):project.title);
         $('SourceFrame').textContent='F '+pos;
         $('Play').disabled=$('Seek').disabled=!n;
         $('Head').hidden=!n||!!src;$('Head').style.left=(gutter+frame*px)+'px';
@@ -284,11 +284,14 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
                 area.scrollLeft=frame*px-(area.clientWidth-gutter)/2;
         }
     }
-    function commit(next,track=tid,i=index,pos=frame,live=false){
+    function record(next){
         bounds(next.tracks,fps);
         if(JSON.stringify(next)!==JSON.stringify(data)){
             undo.push(snapshot());if(undo.length>100)undo.shift();redo.length=0;
         }
+    }
+    function commit(next,track=tid,i=index,pos=frame,live=false){
+        record(next);
         if(live){data=next;sync()}else restore({...next,track,index:i,frame:pos});
     }
     function change(fn){
@@ -333,6 +336,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         for(const button of root.querySelectorAll('.seq-direct'))button.disabled=locked||rendering;
         for(const id of ['VideoTrack','AudioTrack','Master','All'])$(id).disabled=locked;
         for(const id of ['Copy','Delete'])$(id).disabled=disabled;
+        $('Copy').title=selected()?.shot?'Duplicate with an independent camera (⌘ D)':'Duplicate (⌘ D)';
         $('Left').disabled=disabled||index<=0;$('Right').disabled=disabled||index>=t.clips.length-1;
         $('Master').value=state().master*100;fill($('Master'));
         $('MasterLabel').querySelector('output').textContent=percent(state().master);
@@ -372,7 +376,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             movie.muted=true;movie.playsInline=true;movie.preload='metadata';
             movie.onloadedmetadata=()=>{movie.currentTime=.25/fps};
             movie.onseeked=()=>{draw(movie);movie.removeAttribute('src');movie.load()};
-            movie.src='/media/'+src.id;
+            movie.src='media/'+src.id;
         }
     }
     function addSource(src){
@@ -455,15 +459,35 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             $('Connect').disabled=$('Choice').disabled=$('Cancel').disabled=false;
         }
     };
-    function direct(){
-        if(frozen()||rendering||!editCamera||watch===null&&current().locked)return;
+    function cameraTarget(){
+        if(!ready)return null;
         const c=watch===null?selected():marks.get(watch);
-        if(!c?.shot)return;
-        stop();
-        const local=watch!==null?sourceFrame:clamp(c.start+frame-c.at,c.start,c.end-1);
-        editCamera(c.film||project.film,c.shot,local);
+        if(!c?.shot)return null;
+        if(frozen()||rendering||watch===null&&current().locked){
+            if(c.take)return {blocked:current().locked?'Unlock the track to edit this camera.':'Finish the current edit or render first.'};
+            return null;
+        }
+        const at=watch!==null?sourceFrame:clamp(c.start+frame-c.at,c.start,c.end-1);
+        return {film:c.film||project.film,shot:c.shot,at,take:c.take,label:takeNames.get(c.take?.id)};
+    }
+    function direct(){
+        const target=cameraTarget();
+        if(!target||!editCamera)return;
+        stop();editCamera(target);
     }
     $('Camera').onclick=direct;
+    // Commit a Camera visit as one timeline edit. The local Camera undo
+    // stack holds individual key changes; timeline history owns the cut.
+    function setTake(id,edit){
+        if(active||!ready||frozen())throw Error('Return to the timeline and reopen this take.');
+        const next=structuredClone(data);
+        const track=next.tracks.find(t=>t.clips.some(c=>c.take?.id===id));
+        if(!track||track.locked)throw Error('Select an unlocked camera take.');
+        const c=track.clips.find(c=>c.take?.id===id);
+        c.take.edit=structuredClone(edit??null);
+        record(next);
+        data=next;
+    }
     function choose(key){
         stop();watch=key;sourceFrame=marks.get(key).start;sync();
     }
@@ -558,6 +582,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         const locked=t.locked&&watch===null;
         $('Range').hidden=!c;$('Reset').hidden=!c;
         $('Camera').hidden=!c?.shot||!editCamera;
+        $('Owner').classList.toggle('take',!!c?.take);
         $('Camera').title=c?.shot?'Open '+(c.film||project.film)+' · shot '+c.shot+' at the playhead':'';
         $('Add').hidden=$('AtHead').hidden=watch===null;
         $('Sound').hidden=watch===null||sources.get(watch)?.kind==='audio'||!sources.get(watch)?.audio;
@@ -566,9 +591,10 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         if(c){
             const s=source(c);
             $('Name').textContent=s.name;
-            const film=c.film||project.film,unsaved=c.shot&&pathDirty(film);
+            const film=c.film||project.film,unsaved=c.shot&&!c.take&&pathDirty(film);
             const audio=(t.kind==='audio'&&watch===null)||s.kind==='audio';
-            $('Owner').textContent=c.shot?'Live C++ · '+film+' / '+pad(c.shot)+(unsaved?' · Path unsaved':''):
+            $('Owner').textContent=c.take?takeNames.get(c.take.id)+' · Independent camera · '+film+' / '+pad(c.shot):
+                c.shot?'Live C++ · '+film+' / '+pad(c.shot)+(unsaved?' · Path unsaved':''):
                 audio?'Audio file':'Video file · Fixed camera';
             $('Owner').classList.toggle('dirty',!!unsaved);
             $('Length').textContent=length(c)+' frames · '+clock(length(c));
@@ -615,6 +641,8 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
         }
         for(const el of [...bus.children,...p.children])el.inert=locked;
         $('Hint').textContent=locked?'Track locked. Click the lock in the timeline to edit.':
+            c?.take?'Save sequence keeps this camera with the clip.':
+            c?.shot?'Duplicate for an independent camera.':
             c?(t.kind==='audio'?'Fade lengths are in frames.':''):'Select a clip or add a source to this track.';
     }
     $('In').onchange=e=>changeRange('start',e.target.valueAsNumber);
@@ -640,11 +668,9 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
     for(const kind of ['Video','Audio'])$(kind+'Track').onclick=()=>change((t,c,next)=>[newTrack(next.tracks,kind.toLowerCase()).id,-1]);
     $('Split').onclick=()=>change(t=>{const i=hit(t,frame);split(t,i,frame);return [tid,i+1]});
     $('Delete').onclick=()=>change(t=>{cut(t,index,ripple);return [tid,Math.min(index,t.clips.length-1)]});
-    $('Copy').onclick=()=>change((t,c)=>{
-        writable(t);
-        const item={...c,at:endOf(c)};
-        for(const other of t.clips.slice(index+1))other.at+=length(c);
-        t.clips.splice(index+1,0,item);return [tid,index+1,item.at];
+    $('Copy').onclick=()=>change(t=>{
+        const item=duplicate(t,index,getEdits,getLinkedEdits);
+        return [tid,index+1,item.at];
     });
     function reorderTo(i){change(t=>{swap(t,index,i);return [tid,i,t.clips[i].at]})}
     $('Left').onclick=()=>reorderTo(index-1);$('Right').onclick=()=>reorderTo(index+1);
@@ -682,10 +708,16 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             el.classList.add('seq-live');
             el.title=(c.film||project.film)+' / '+el.title+' · Double-click to edit camera';
             if(!c.duration)detail.lastChild.textContent='C++ · '+(c.film||project.film);
+            if(c.take){
+                const label=takeNames.get(c.take.id);
+                el.classList.add('seq-take');
+                el.title=label+' · Independent camera · '+el.title;
+                detail.lastChild.textContent=label+(c.duration?' · '+c.transition:' · '+(c.film||project.film));
+            }
             if(!t.locked&&editCamera&&w>=130){
                 const link=element('button','seq-direct');
                 link.innerHTML=icon('camera');
-                link.title='Edit camera · '+(c.film||project.film)+' / '+s.name;
+                link.title='Edit camera · '+(c.film||project.film)+' / '+s.name+(c.take?' · '+takeNames.get(c.take.id):'');
                 link.setAttribute('aria-label',link.title);
                 link.disabled=frozen()||rendering;
                 link.onclick=()=>{select(t.id,i,frame>=c.at&&frame<endOf(c)?frame:c.at);direct()};
@@ -739,6 +771,14 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             const tick=element('span','',clock(k));tick.style.left=(gutter+k*px+4)+'px';ticks.push(tick);
         }
         $('Ruler').replaceChildren(element('b','',fps+' FPS'),...ticks);
+        // Number the angles of each source in cut order. The stable take ID,
+        // never the display number, owns the camera across moves and trims.
+        takeNames.clear();
+        const counts=new Map();
+        for(const c of tracks.flatMap(t=>t.clips).filter(c=>c.take).sort((a,b)=>a.at-b.at)){
+            const key=keyOf(c),n=(counts.get(key)||1)+1;
+            counts.set(key,n);takeNames.set(c.take.id,'Take '+n);
+        }
         const rows=[];
         for(const t of tracks){
             const row=element('div','seq-lane '+t.kind);row.dataset.track=t.id;
@@ -847,23 +887,32 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             if(key==='enter'&&e.target.matches('input'))e.target.blur();
             return;
         }
-        const action=e.metaKey||e.ctrlKey?{z:e.shiftKey?'Redo':'Undo'}[key]:
+        const action=e.metaKey||e.ctrlKey?{z:e.shiftKey?'Redo':'Undo',d:'Copy'}[key]:
             {' ':'Play',i:'MarkIn',o:'MarkOut',s:'Split',delete:'Delete',backspace:'Delete'}[key];
         if(action){e.preventDefault();if(!e.repeat)$(action).click()}
         else if(!e.metaKey&&!e.ctrlKey&&(key==='arrowleft'||key==='arrowright')){
             e.preventDefault();seek((watch===null?frame:sourceFrame)+(key==='arrowleft'?-1:1));
         }
     });
-    $('Save').onclick=async()=>{
+    function markSaved(value,sequence=data){
+        if(!ready)return;
+        revision=value;saved=JSON.stringify(sequence);
+        status();
+    }
+    async function save(){
+        if(!ready||frozen()||saving)return false;
+        if(!dirty())return true;
         const sequence=data;
         try{
             saving=true;status();
             const result=await post('timeline/save',{...sequence,revision});
-            revision=result.revision;saved=JSON.stringify(sequence);
-            notify('Sequence saved. Save camera changes separately in Camera.');
-        }catch(e){report(e)}
+            markSaved(result.revision,sequence);
+            notify([...films].some(f=>pathDirty(f))?'Sequence and takes saved. Save source camera changes separately.':'Sequence and camera takes saved.');
+            return true;
+        }catch(e){report(e);return false}
         finally{saving=false;status()}
-    };
+    }
+    $('Save').onclick=save;
     $('Render').title='Export a 1080p MP4 with current camera edits and the sequence mix';
     $('Render').onclick=async()=>{
         try{
@@ -883,7 +932,7 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             $('Import').querySelector('span').textContent='Importing '+(i+1)+'/'+files.length;
             try{
                 if(file.size>512*1024*1024)throw Error('Choose a file up to 512 MiB.');
-                const response=await fetch('/api/sequence/import',{method:'POST',
+                const response=await fetch('api/sequence/import',{method:'POST',
                     headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file});
                 const item=await response.json();
                 if(!response.ok)throw Error(item.error||'Could not import media.');
@@ -910,10 +959,17 @@ export async function setupSequence({root,project,request,post,notify,getEdits,s
             const {tracks,master}=result;
             saved=JSON.stringify({tracks,master});
             ready=true;root.inert=false;$('Actions').inert=false;
-            restore({tracks,master,track:tracks[0].id,index:hit(tracks[0],0),frame:0});
+            const last=project.workspace?.selection;
+            const track=tracks.find(t=>t.id===last?.track)||tracks[0];
+            const at=clamp(Number.isInteger(last?.frame)?last.frame:0,0,Math.max(0,total(tracks)-1));
+            const i=Number.isInteger(last?.index)&&track.clips[last.index]?last.index:hit(track,at);
+            restore({tracks,master,track:track.id,index:i,frame:at});
         }catch(e){message('Cannot load sequence. Reopen Sequence to retry.');report(e)}
         finally{opening=false}
     }
     function close(){finish(true);stop();active=false;monitor.invalidate()}
-    return {open,close,dirty};
+    return {open,close,dirty,stop,save,markSaved,setTake,cameraTarget,
+        snapshot:()=>ready?structuredClone({...snapshot(),revision}):null,
+        busy:()=>!!(opening||importing||saving||rendering||gesture||audition||$('Films').open||frozen())
+    };
 }

@@ -79,7 +79,7 @@ test('stereo mixer schedules source ranges together, respects levels and silence
         assert.equal(started.length,0);
         mixer.draw([a,b],.5,0,true);
         await settle();
-        assert.deepEqual(ranges,[['/audio/sfx','bytes=192044-384043']]);
+        assert.deepEqual(ranges,[['audio/sfx','bytes=192044-384043']]);
         assert.deepEqual(started.map(s=>[s.when,s.offset]),[[0,0],[0,0]]);
         assert.equal(started[0].level.gain.value,.75);
         const level=(i,channel,at)=>started[i].buffer.getChannelData(channel)[at];
@@ -163,4 +163,29 @@ test('switching back from Camera drops pending samples and retries a failed geom
     assert.equal(new Uint8Array(current.mesh)[0],9);
     assert.equal((await sampler.sample(frame)).mesh,current.mesh);
     assert.equal(calls,3);
+});
+
+test('takes share native samples while independent camera poses follow history and dissolve handles',async()=>{
+    const calls=[];
+    const edit=mm=>({keys:{0:[1,1,1,0,0,0,mm,0]}});
+    const original={at:0,start:0,end:3,film:'coast',source:'a'.repeat(64),shot:1};
+    const copy={...original,at:3,start:3,end:7,duration:3,transition:'dissolve',
+        take:{id:'1'.repeat(32),edit:edit(65)}};
+    const sampler=createSceneSampler({
+        getSource:()=>({...original,first:20,frames:7}),
+        getLinkedEdits:()=>({coast:{1:edit(28)}}),
+        request:async(url,options,binary)=>{
+            calls.push(url);
+            return binary?new ArrayBuffer(4):Array.from({length:7},()=>[1,1,1,0,0,0,35,0]);
+        }
+    });
+    const [{outgoing,incoming}]=layersAt([{id:'v1',kind:'video',clips:[original,copy]}],4);
+    const lens=async p=>(await sampler.sample(p)).pose[6];
+    assert.deepEqual(await Promise.all([lens(outgoing),lens(incoming)]),[28,65]);
+    const restore=edit=>lens({...incoming,clip:{...copy,take:{id:copy.take.id,edit}}});
+    assert.equal(await restore(null),35);
+    assert.equal(await restore(edit(80)),80);
+    assert.equal(await lens(incoming),65);
+    assert.equal(await lens(outgoing),28);
+    assert.deepEqual(calls,['films/coast/path/1','films/coast/mesh/24']);
 });

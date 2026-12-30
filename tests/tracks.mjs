@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {bounds,cut,endOf,hit,insert,keyOf,length,move,newTrack,ordered,range,retime,
+import {bounds,cut,duplicate,endOf,hit,insert,keyOf,length,move,newTrack,ordered,range,retime,
         snap,split,swap,tail,total} from '../camera/tracks.mjs';
 
 const video=()=>newTrack([],'video');
@@ -195,4 +195,58 @@ test('linked clips keep their film and revision through trims, splits and moves'
     move(v1,1,v2,8);
     assert.deepEqual(v1.clips,[{...link,at:0,start:2,end:8}]);
     assert.deepEqual(v2.clips,[{...link,at:8,start:8,end:16}]);
+});
+
+test('duplicate snapshots current live edits, including independent copies of a copy',()=>{
+    const t=sequence(),original=structuredClone(t.clips[0]);
+    const host={1:{keys:{0:[1,0,0,0,0,0,24,0]},segments:{0:'gentle'}}};
+    const copy=duplicate(t,0,()=>host);
+    assert.deepEqual(starts(t),[2,8,18,42]);
+    assert.deepEqual(t.clips[0],original);
+    assert.deepEqual(copy,{...original,at:8,take:{id:copy.take.id,edit:host[1]}});
+    assert.match(copy.take.id,/^[0-9a-f]{32}$/);
+    copy.take.edit.keys[0][6]=35;
+    host[1].segments[0]='smoother';
+    const third=duplicate(t,1,()=>host);
+    assert.notEqual(copy.take.id,third.take.id);
+    assert.deepEqual(third.take.edit,copy.take.edit);
+    third.take.edit.keys[0][6]=85;
+    assert.equal(host[1].keys[0][6],24);
+    assert.equal(copy.take.edit.keys[0][6],35);
+    assert.equal(third.take.edit.segments[0],'gentle');
+    assert.equal(keyOf(third),1);
+});
+
+test('linked shot duplicate, split and move retain source identity with distinct camera takes',()=>{
+    const source={...shot(0,2,12),film:'coast',source:'a'.repeat(64)};
+    const base=video(),upper=video();
+    base.clips.push(source);
+    const linked={coast:{1:{keys:{2:[1,1,1,0,0,0,42,0]}}}};
+    const copy=duplicate(base,0,()=>({}),()=>linked);
+    linked.coast[1].keys[2][6]=36;
+    assert.equal(copy.take.edit.keys[2][6],42);
+    split(base,1,13);
+    const left=base.clips[1],right=base.clips[2];
+    assert.equal(left.take.id,copy.take.id);
+    assert.notEqual(left.take.id,right.take.id);
+    assert.deepEqual(left.take.edit,right.take.edit);
+    right.take.edit.keys[2][6]=70;
+    assert.equal(left.take.edit.keys[2][6],42);
+    move(base,2,upper,0);
+    assert.equal(upper.clips[0].take.id,right.take.id);
+    assert.equal(keyOf(upper.clips[0]),'coast:1');
+    assert.equal(upper.clips[0].source,source.source);
+    assert.equal(upper.clips[0].take.edit.keys[2][6],70);
+});
+
+test('pristine take stays scripted, fixed media stays fixed and locked clips reject duplication',()=>{
+    const t=video();
+    t.clips=[shot(0,3,8),{at:5,start:1,end:4,media:'video'}];
+    const copy=duplicate(t,0,()=>({}));
+    assert.equal(copy.take.edit,null);
+    assert.equal(duplicate(t,1,()=>({1:{keys:{}}})).take.edit,null);
+    assert.deepEqual(duplicate(t,3),{at:18,start:1,end:4,media:'video'});
+    t.locked=true;
+    assert.throws(()=>duplicate(t,1),/Unlock/);
+    assert.equal(t.clips.length,5);
 });

@@ -2,6 +2,33 @@
 
 Start [Camera Studio](CAMERA.md) on your Mac. Use the three buttons in the top bar to switch between Camera, Co-Director and Sequence. Camera and Sequence work without an AI account.
 
+## Take the guided tour
+
+Press **?** in Camera Studio or click **Help center → Start tutorial**. The seven steps highlight controls in your own editor. You choose each edit. Press Escape to pause, then use **Resume tutorial** or **Restart**. Search Help for a tool, shortcut or problem.
+
+![A guided lesson highlights lens presets for the second take](assets/tutorial.png)
+
+## Save a project
+
+1. Open **Projects** using the folder button or **Shift-Command-S**. Give the work a name in **Overview** and click **Save project**. The first save opens a new working folder. Your starting films and cut stay in place.
+2. Under **Prompts**, add camera, edit, video, audio or image prompts and production notes. Label them by shot or subject, search, edit or copy them. Directions submitted to Co-Director or prepared for manual exchange appear in the draft. Review them before saving or sharing. The notebook omits assistant responses, generated briefs and chat history.
+3. Use **Sequence → Import** for video or sound. In a saved project, use **Projects → Files → Add reference** for JPG, PNG, WebP, HEIC, PDF, TXT or Markdown files up to 32 MiB. Scripts and reference images stay available in Finder. The Files view can play imported media and rendered movies.
+4. Use **Save project** again to save all current camera edits, takes, timeline and prompts in one action. Media imports, references and renders go straight into the working folder. **Save a copy** creates an independent project for another version. An existing project name is protected against replacement.
+5. Return through **Projects → Open** or double-click **Open Project.command** in the project folder. From the checkout, the equivalent command is `python3 camera_studio.py --project my-project --sequence`. Only open projects you trust because they run local C++.
+
+### What to back up
+
+Use **Files → Show in Finder**. Back up the whole `Projects/<name>/` folder. It is local to this checkout and excluded from Git. To move to another Mac, place it in the same Studio version’s `Projects/` directory. Studio rebuilds C++ locally and checks the saved sources against their recorded revisions. Keep external dependencies used by custom C++ films available separately.
+
+| In the folder | Contents |
+| --- | --- |
+| `project.json` and `timeline.json` | Project name, film revisions, selection, tracks, trims, transitions, independent cameras and mix |
+| `films/<film>/` | Private copies of film.cpp, local C++ headers and source camera paths |
+| `Prompts.json` and `References/` | Labeled prompts, notes, reference artwork and scripts |
+| `Media/Video/` and `Media/Audio/` | Originals of new imports, separated by import ID to protect matching filenames |
+| `Media/Playback/` | Frame-matched picture and sound used by the editor. Older imports may have only these copies. |
+| `Exports/<film>/` | Local renders and their metadata. The first save includes existing main film movies and linked shots rendered in the current session. |
+
 ## Try a camera proposal
 
 ![Co-Director with a camera direction, three locked poses and frame range](assets/director.png)
@@ -46,7 +73,13 @@ Try this with the included films on a Mac.
 4. Adjust the camera or keyframes. Use the film picker above the preview to switch among loaded films in Camera and Co-Director. Each has its own camera path, undo history and Co-Director locks. A dot marks films with unsaved camera edits.
 5. Use **Back to cut** or the **Sequence** tab. The program monitor and export use your current edits immediately. **Save path** in Camera saves the active film's camera settings. **Save sequence** saves the cut in the film you launched. Save each changed film's path to keep its adjustments after a restart.
 
-Repeated uses of the same shot share its camera path. For two independent live angles, define separate shots in the C++ film. An imported render can also preserve an earlier angle. Camera adjustments are stored in each film's `camera-path.json`. To change geometry or animation, edit the C++ source in your code editor.
+### Cut to a second camera
+
+Choose an unlocked C++ clip and press **Command-D** or click **Duplicate**. The new clip starts with a copy of the current camera path, including unsaved keys. Later clips on that track move forward. Other tracks keep their timing.
+
+Double-click the blue **Take 2** clip, change the lens, and use **Back to cut**. Each duplicate has its own keyframes, timing and Co-Director locks. **Save take** saves the sequence with its independent cameras. **Save project** also saves source paths and prompts. When you split an independent take, each side gets its own camera. Moving a take keeps its path even if the display number changes.
+
+Adding the same shot again from Sources follows the shared film camera. Duplicate a timeline clip for a separate angle. To cut between angles during the same action, trim the end of the first clip and start the second at the next source frame. The two angles still share the C++ geometry and animation. Edit those in the C++ source in your code editor.
 
 **Adding a film.** Put each project in `films/<name>/film.cpp` in this checkout. See [Directing in C++](DIRECTING.md). Direct links require the same frame rate as the timeline. A different-rate video import is conformed on your Mac. The timeline records the source revision for each linked clip and reopens the films it uses. On a new Mac, use **Link C++ film** to reconnect trusted revisions. If the C++ source changes, keep the old revision available for saved cuts or start a new cut from the revised source. Studio checks revisions before saving or exporting.
 
@@ -84,9 +117,11 @@ Review a proposal by playing or scrubbing the timeline. **Discard** returns to y
 
 ### Save and export
 
-**Save sequence** writes `films/<film>/timeline.json`. Keep its media in `.build/studio-sequences/<film>/<fps>/`. Both paths are ignored by Git. Back up both together. Previous single-track edits open as V1 with an empty A1. The file only changes when saved. Older editors cannot open the new multitrack format. A mismatched source or missing import blocks saving until restored. **Save path** and **Save sequence** are independent. Save both if you edited both.
+In a named project, **Save sequence** writes the project’s `timeline.json`. **Save project** also saves source cameras and the prompt notebook.
 
-Sequences support up to 32 tracks, 500 clips and 10 minutes. JSON frame ranges start at zero and exclude the end. The last clip end determines duration, including muted tracks. **Render sequence** writes a fresh 1920 × 1080 H.264 MP4 and a JSON record under `renders/<film>/camera-takes/`. An active audio track with clips adds stereo AAC. Mute audio tracks to export a silent guide. Playback may skip frames under load. Pause for precise inspection. The camera renderer and ordinary command-line guide exports keep their original silent workflow.
+When working directly on a film, **Save sequence** writes `films/<film>/timeline.json`. Keep its media in `.build/studio-sequences/<film>/<fps>/`. Both paths are ignored by Git. Back up both together. Previous single-track edits open as V1 with an empty A1. The file only changes when saved. Older editors cannot open the new multitrack format. A mismatched source or missing import blocks saving until restored. **Save path** and **Save sequence** are independent. Save both if you edited both.
+
+Sequences support up to 32 tracks, 500 clips and 10 minutes. JSON frame ranges start at zero and exclude the end. The last clip end determines duration, including muted tracks. **Render sequence** writes a fresh 1920 × 1080 H.264 MP4 and a JSON record under `Exports/<film>/camera-takes/` inside a project or `renders/<film>/camera-takes/` for a standalone film. An active audio track with clips adds stereo AAC. Mute audio tracks to export a silent guide. Playback may skip frames under load. Pause for precise inspection. The camera renderer and ordinary command-line guide exports keep their original silent workflow.
 
 ### Sequence shortcuts
 
@@ -96,6 +131,9 @@ Sequences support up to 32 tracks, 500 clips and 10 minutes. JSON frame ranges s
 | Left / Right | Step one frame |
 | I / O | Set the first or last included frame |
 | S | Split at the playhead |
+| Command-D | Duplicate with an independent camera for a live shot |
+| Shift-Command-S | Open Projects |
+| ? | Open the Help center and tutorial |
 | Delete / Backspace | Remove the selected clip |
 | Command-Z / Shift-Command-Z | Undo / redo an edit |
 | Command-S | Save sequence |

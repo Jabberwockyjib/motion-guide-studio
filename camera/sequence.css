@@ -124,6 +124,8 @@
 #cutRoom .audio .seq-label{color:#8ad3c0}
 .seq-clip{display:flex;align-items:center;gap:8px;top:2px;bottom:2px;position:absolute;overflow:hidden;cursor:grab;
     color:#e2f4fb;background:#254358;border:1px solid #11151a;border-radius:5px;box-shadow:inset 0 0 0 1px #45647b;container-type:inline-size}
+.seq-clip.seq-take{background:#294368;box-shadow:inset 0 0 0 1px #6789c0}
+.seq-clip.seq-take small,#seqOwner.take{color:#bbd6ff;opacity:1}
 .seq-clip.seq-movie{background:#413960;box-shadow:inset 0 0 0 1px #716494;color:#ede9fa}
 .audio .seq-clip{background:#1b4a44;box-shadow:inset 0 0 0 1px #367a6e;color:#d6f8ef}
 .seq-lane .seq-clip.selected{box-shadow:inset 0 0 0 2px var(--accent)}
